@@ -15,7 +15,8 @@ const versions = JSON.parse(html.match(/"craftingPatches":(\[[^\]]+\])/)[1]);
 const patch = versions.at(-1);
 if (!/^[\da-z.]+$/.test(patch)) throw Error("Bad patch");
 const rewards = {},
-  names = {}, icons = {};
+  names = {},
+  icons = {};
 for (const skill of "treasure-hunting investigation diplomacy underworld-trading archaeology bioanalysis scavenging slicing".split(
   " ",
 )) {
@@ -30,7 +31,10 @@ for (const skill of "treasure-hunting investigation diplomacy underworld-trading
   );
   if (d.patch !== patch || d.schema !== 2 || d.skill !== skill)
     throw Error(skill);
-  for (const [id, item] of Object.entries(d.items)) { names[id] = item.name; if(item.icon) icons[id] = item.icon; }
+  for (const [id, item] of Object.entries(d.items)) {
+    names[id] = item.name;
+    if (item.icon) icons[id] = item.icon;
+  }
   Object.assign(rewards, d.missions);
 }
 await mkdir("public/data", { recursive: true });
@@ -39,4 +43,3 @@ await writeFile(
   JSON.stringify({ patch, rewards, names, icons }),
 );
 console.log(patch, Object.keys(rewards).length, "observations");
-
