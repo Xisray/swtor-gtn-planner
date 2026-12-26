@@ -1,16 +1,9 @@
 import { useState } from "react";
 import { checkDB, key, type DB } from "./model";
 import { servers } from "./storage";
-import { Select, Editor, Icon } from "./ui";
-import type { Base, Hero, Counts } from "./engine";
-const kinds = [
-  "Полная копия",
-  "Сервер",
-  "Персонаж",
-  "Склад",
-  "Пресеты",
-  "Общая база",
-];
+import { Select, Editor } from "./ui";
+import type { Base, Hero } from "./engine";
+const kinds = ["Полная копия", "Сервер", "Персонаж", "Пресеты", "Общая база"];
 const actions = ["Оставить", "Заменить", "Создать копию"];
 export function Transfer({
   db,
@@ -32,7 +25,7 @@ export function Transfer({
     [created, create] = useState<Hero>();
   const s = db.server;
   function download() {
-    const data = [db, db.servers[s], h, h?.stock, h?.presets, db.fixes][
+    const data = [db, db.servers[s], h, h?.presets, db.fixes][
       kinds.indexOf(kind)
     ];
     const url = URL.createObjectURL(
@@ -79,7 +72,6 @@ export function Transfer({
       conflicts: string[] = [];
     let added = 0,
       same = 0,
-      stock: Counts | undefined,
       needs = false;
     function count(a: object, b: object) {
       for (const k of Object.keys(b)) Object.hasOwn(a, k) ? same++ : added++;
@@ -105,7 +97,7 @@ export function Transfer({
         }
       }
     }
-    if (i === 0 || i === 5) {
+    if (i === 0 || i === 4) {
       const fixes = i === 0 ? data.fixes : data;
       if (!base && Object.keys(fixes).length)
         throw Error("Для проверки поправок дождитесь загрузки каталога");
@@ -129,29 +121,19 @@ export function Transfer({
           .filter((x) => x.name !== data.name)
           .concat(data);
     }
-    if (i === 3 || i === 4) {
+    if (i === 3) {
       if (created && owner === created.name)
         target.heroes.push(structuredClone(created));
       const dest = target.heroes.find((x) => x.name === owner);
       if (!dest) needs = true;
-      else if (i === 3) {
-        count(dest.stock, data);
-        stock = replace ? ({ ...data } as Counts) : { ...dest.stock };
-        if (!replace)
-          for (const [k, n] of Object.entries(data as Counts)) {
-            if (!Number.isSafeInteger(n) || n < 0)
-              throw Error("Неверное количество");
-            stock[k] = (stock[k] || 0) + n;
-          }
-        dest.stock = stock;
-      } else {
+      else {
         count(dest.presets, data);
         dest.presets = replace ? data : { ...dest.presets, ...data };
       }
     }
-    if (i > 0 && i < 5) next.server = server;
+    if (i > 0 && i < 4) next.server = server;
     checkDB(next, base);
-    return { next, added, same, conflicts, stock, needs, i };
+    return { next, added, same, conflicts, needs, i };
   }
   let p,
     error = "";
@@ -168,7 +150,7 @@ export function Transfer({
       <div className="line">
         <Select value={kind} options={kinds} onChange={pick} />
         <button
-          disabled={!h && [2, 3, 4].includes(kinds.indexOf(kind))}
+          disabled={!h && [2, 3].includes(kinds.indexOf(kind))}
           onClick={download}
         >
           Скачать
@@ -195,31 +177,22 @@ export function Transfer({
       {p && (
         <>
           <h3>
-            {file.kind} · {p.i === 0 || p.i === 5 ? "Все серверы" : file.server}{" "}
-            {[2, 3, 4].includes(p.i) && file.owner}
+            {file.kind} · {p.i === 0 || p.i === 4 ? "Все серверы" : file.server}{" "}
+            {[2, 3].includes(p.i) && file.owner}
           </h3>
           <p>
             Новых {p.added} · совпадений {p.same}
           </p>
           <Select
-            options={[
-              p.i === 3 ? "Добавить к запасам" : "Объединить",
-              "Заменить",
-            ]}
-            value={
-              replace
-                ? "Заменить"
-                : p.i === 3
-                  ? "Добавить к запасам"
-                  : "Объединить"
-            }
+            options={["Объединить", "Заменить"]}
+            value={replace ? "Заменить" : "Объединить"}
             onChange={(x) => {
               set(x === "Заменить");
               decide({});
               choose(actions[0]);
             }}
           />
-          {[3, 4].includes(p.i) && (
+          {p.i === 3 && (
             <>
               <p>Владелец</p>
               <Select
@@ -262,20 +235,13 @@ export function Transfer({
               ))}
             </>
           )}
-          {p.stock &&
-            Object.entries(p.stock).map(([k, n]) => (
-              <p key={k}>
-                <Icon item={base?.items[k]} />
-                {base?.items[k]?.name || k} → {n}
-              </p>
-            ))}
           <p>Перед применением сохранится резервная копия.</p>
           <button
             className="primary"
             disabled={p.needs}
             onClick={() => {
               localStorage.setItem(key + "-backup", JSON.stringify(db));
-              apply(p!.next, [3, 4].includes(p!.i) ? owner : undefined);
+              apply(p!.next, p!.i === 3 ? owner : undefined);
             }}
           >
             Применить импорт

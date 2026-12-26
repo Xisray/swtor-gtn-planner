@@ -16,19 +16,12 @@ export const groups = {
   ],
 };
 export const skills = Object.values(groups).flat();
-export const modes = [
-  "Лучший",
-  "Покупка",
-  "Своими силами",
-  "Смешанный",
-  "Миссии",
-];
 export type Counts = Record<string, number>;
 export type Hero = {
   name: string;
   skills: Counts;
   known: string[];
-  stock: Counts;
+
   presets: Record<string, Filters>;
 };
 export const columns = {
@@ -38,14 +31,12 @@ export const columns = {
 };
 export type SortField = keyof typeof columns;
 export type SortRule = { field: SortField; desc: boolean };
-export type Choices = Record<string, "buy" | "work" | "auto">;
 export const defaults = {
   query: "",
   group: "Все",
   min: "",
   sold: "",
-  sort: [{ field: "each", desc: true }] as SortRule[],
-  stock: false,
+  sort: { field: "each", desc: true } as SortRule,
 };
 export type Filters = typeof defaults;
 export type Reward = { id: string; amount: string; percent: string };
@@ -68,6 +59,7 @@ export type Item = {
   name: string;
   icon?: string;
   quality?: number;
+  grade?: number;
 };
 export type Price = {
   item: string;
@@ -111,7 +103,7 @@ export function index(d: Base) {
   }
   return by;
 }
-export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
+export function calculator(d: Base, h: Hero, fee: string) {
   const by = index(d),
     sale = (id: string) => net(d.market[id], fee);
   const unlocked = new Map<string, Job[]>();
@@ -135,46 +127,34 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       total > 0 && yieldN > 0 ? (j.cost * sale(id) * yieldN) / total : NaN;
     return { yieldN, share, total, outputs };
   }
-  function plan(
-    j: Job,
-    id: string,
-    qty: number,
-    mode: number,
-    unit = false,
-    limits: string[] = [],
-    choices: Choices = {},
-  ) {
+  function calculate(j: Job, id: string, qty: number, unit = false) {
     const state = {
       cash: 0,
-      value: 0,
+
       ms: 0,
       launch: 0,
-      used: {} as Counts,
+
       left: {} as Counts,
       need: {} as Counts,
       buy: {} as Counts,
-      steps: [] as { job: Job; runs: number; id: string; cost: number }[],
       error: "",
-      exhausted: false,
     };
     let output = qty;
     function finish(s: typeof state) {
-      const cost = s.cash + s.value,
+      const cost = s.cash,
         profit = output * sale(id) - cost;
       const error =
         s.error ||
-        (!Number.isFinite(s.value)
-          ? "Нет оценки запасов"
-          : !Number.isFinite(sale(id))
-            ? "Недостаточно данных GTN"
-            : !s.ms
-              ? "Нет времени работы"
-              : "");
+        (!Number.isFinite(sale(id))
+          ? "Недостаточно данных GTN"
+          : !s.ms
+            ? "Нет времени работы"
+            : "");
       return {
         ...s,
         j,
         id,
-        mode,
+
         output,
         cost,
         error,
@@ -191,13 +171,11 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       state.launch = n * j.cost;
       state.ms = j.timeMs * n;
       if (!Number.isFinite(state.cash)) state.error = "Неизвестны доли наград";
-      state.steps.push({ job: j, runs: n, id, cost: state.cash });
       return finish(state);
     }
     const runs = Math.ceil(qty / j.quantity);
     output = runs * j.quantity;
     state.ms = runs * j.timeMs;
-    state.steps.push({ job: j, runs, id, cost: 0 });
     if (!j.materials.length) state.error = "Нет состава";
     // Parents precede children so shared demand is pooled before consuming inventory.
     const order: string[] = [],
@@ -209,9 +187,8 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       if (seen.has(k)) return;
       seen.add(k);
       active.add(k);
-      if (mode !== 1)
-        for (const job of jobs(k))
-          if (job.itemId) for (const a of job.materials) visit(a.id);
+      for (const job of jobs(k))
+        if (job.itemId) for (const a of job.materials) visit(a.id);
       active.delete(k);
       order.push(k);
     }
@@ -220,39 +197,29 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       visit(a.id);
     }
     order.reverse();
-    for (const k of limits) {
-      if ((state.need[k] || 0) > (h.stock[k] || 0)) {
-        state.exhausted = true;
-        state.error = "Ограничение склада · " + (d.items[k]?.name || k);
-        return finish(state);
-      }
-    }
     if (cyclic.has(id)) state.error = "Цикл в составе";
     // A fractional relaxation gives a lower bound for all unprocessed branches.
-    // Ignore lot limits and allow free stock to avoid pruning a cheaper plan.
+    // Ignore lot limits to avoid pruning a cheaper plan.
     const floor: Counts = {};
     for (const k of [...order].reverse()) {
-      let low =
-        mode !== 2 && d.market[k]?.price > 0 ? d.market[k].price : Infinity;
-      if (stock && h.stock[k]) low = 0;
-      if (mode !== 1)
-        for (const sub of jobs(k)) {
-          if (sub.itemId) {
-            const value = sub.materials.reduce(
-              (n, a) => n + (floor[a.id] ?? 0) * a.quantity,
-              0,
-            );
-            low = Math.min(low, value / sub.quantity);
-          } else {
-            const m = mission(sub, k);
-            if (Number.isFinite(m.share))
-              low = Math.min(low, m.share / m.yieldN);
-          }
+      let low = d.market[k]?.price > 0 ? d.market[k].price : Infinity;
+
+      for (const sub of jobs(k)) {
+        if (sub.itemId) {
+          const value = sub.materials.reduce(
+            (n, a) => n + (floor[a.id] ?? 0) * a.quantity,
+            0,
+          );
+          low = Math.min(low, value / sub.quantity);
+        } else {
+          const m = mission(sub, k);
+          if (Number.isFinite(m.share)) low = Math.min(low, m.share / m.yieldN);
         }
+      }
       floor[k] = Number.isFinite(low) ? low : 0;
     }
     let best: typeof state | undefined, failed: typeof state | undefined;
-    const score = (s: typeof state) => s.cash + s.value;
+    const score = (s: typeof state) => s.cash;
     function walk(i: number, s: typeof state) {
       if (best && score(s) >= score(best)) return;
       if (best) {
@@ -269,32 +236,15 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       const k = order[i],
         need = s.need[k] || 0;
       if (!need) return walk(i + 1, s);
-      const held = stock ? Math.min(h.stock[k] || 0, need) : 0;
-      if (held) {
-        s.used[k] = held;
-        s.value += held * sale(k);
-      }
-      const missing = need - held;
-      if (!missing) return walk(i + 1, s);
-      if (limits.includes(k)) {
-        s.error = "Ограничение склада · " + (d.items[k]?.name || k);
-        s.exhausted = true;
-        if (!failed || failed.exhausted) failed = s;
-        return;
-      }
-      const method = mode === 3 ? choices[k] : undefined;
-      const p = d.market[k],
-        limit =
-          method === "work" || mode === 2 || !p?.price
-            ? 0
-            : Math.min(p.quantity, missing);
+      const missing = need,
+        p = d.market[k],
+        limit = !p?.price ? 0 : Math.min(p.quantity, missing);
       const fork = () => ({
         ...s,
-        used: { ...s.used },
+
         need: { ...s.need },
         buy: { ...s.buy },
         left: { ...s.left },
-        steps: [...s.steps],
       });
       function buy(t: typeof state, q: number) {
         if (q) {
@@ -320,61 +270,57 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
         next(t);
       }
       let reason = "Нет доступной работы";
-      if (mode !== 1 && method !== "buy")
-        for (const sub of jobs(k)) {
-          if (
-            sub.itemId &&
-            (!sub.materials.length ||
-              cyclic.has(k) ||
-              sub.materials.some((a) => a.id === id))
-          ) {
-            reason = "Нет состава или цикл";
-            continue;
-          }
-          const m = sub.itemId ? null : mission(sub, k);
-          if (m && !Number.isFinite(m.share)) {
-            reason = "Неизвестны доли наград";
-            continue;
-          }
-          const yieldN = m?.yieldN ?? sub.quantity;
-          if (!(yieldN > 0)) continue;
-          const max = Math.ceil(missing / yieldN);
-          const min = Math.max(1, Math.ceil((missing - limit) / yieldN));
-          const unitCost = m
-            ? m.share
-            : sub.materials.reduce((n, a) => n + floor[a.id] * a.quantity, 0);
-          const preferWork = unitCost < yieldN * (p?.price || 0);
-          for (let offset = 0; offset <= max - min; offset++) {
-            const n = preferWork ? max - offset : min + offset;
-            const q = Math.max(0, Math.ceil(missing - n * yieldN - 1e-9));
-            if (q > limit) continue;
-            const cost = (m?.share || 0) * n;
-            if (cheapest && s.cash + cost + q * (p?.price || 0) > cheapest.cash)
-              continue;
-            if (best && score(s) + cost + q * (p?.price || 0) >= score(best))
-              continue;
-            const t = fork();
-            buy(t, q);
-            t.cash += cost;
-            t.ms += sub.timeMs * n;
-            t.launch += m ? sub.cost * n : 0;
-            t.steps.push({ job: sub, runs: n, id: k, cost });
-            if (!m)
-              for (const a of sub.materials) sum(t.need, a.id, a.quantity * n);
-            const extra = n * yieldN + q - missing;
-            if (extra > 1e-8) t.left[k] = extra;
-            next(t);
-          }
+      for (const sub of jobs(k)) {
+        if (
+          sub.itemId &&
+          (!sub.materials.length ||
+            cyclic.has(k) ||
+            sub.materials.some((a) => a.id === id))
+        ) {
+          reason = "Нет состава или цикл";
+          continue;
         }
+        const m = sub.itemId ? null : mission(sub, k);
+        if (m && !Number.isFinite(m.share)) {
+          reason = "Неизвестны доли наград";
+          continue;
+        }
+        const yieldN = m?.yieldN ?? sub.quantity;
+        if (!(yieldN > 0)) continue;
+        const max = Math.ceil(missing / yieldN);
+        const min = Math.max(1, Math.ceil((missing - limit) / yieldN));
+        const unitCost = m
+          ? m.share
+          : sub.materials.reduce((n, a) => n + floor[a.id] * a.quantity, 0);
+        const preferWork = unitCost < yieldN * (p?.price || 0);
+        for (let offset = 0; offset <= max - min; offset++) {
+          const n = preferWork ? max - offset : min + offset;
+          const q = Math.max(0, Math.ceil(missing - n * yieldN - 1e-9));
+          if (q > limit) continue;
+          const cost = (m?.share || 0) * n;
+          if (cheapest && s.cash + cost + q * (p?.price || 0) > cheapest.cash)
+            continue;
+          if (best && score(s) + cost + q * (p?.price || 0) >= score(best))
+            continue;
+          const t = fork();
+          buy(t, q);
+          t.cash += cost;
+          t.ms += sub.timeMs * n;
+          t.launch += m ? sub.cost * n : 0;
+          if (!m)
+            for (const a of sub.materials) sum(t.need, a.id, a.quantity * n);
+          const extra = n * yieldN + q - missing;
+          if (extra > 1e-8) t.left[k] = extra;
+          next(t);
+        }
+      }
       if (cheapest) walk(i + 1, cheapest);
       if (!best && !failed) {
         buy(s, limit);
         s.error =
           (d.items[k]?.name || k) +
           " · " +
-          (mode === 1 || method === "buy"
-            ? "GTN " + limit + "/" + missing + " за " + limit * (p?.price || 0)
-            : reason);
+          (limit ? "На GTN только " + limit + " из " + missing : reason);
         failed = s;
       }
     }
@@ -418,17 +364,9 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
             f.group === "Все" ||
             groups[f.group as keyof typeof groups]?.includes(j.skill),
         )
-        .flatMap((j) =>
-          j.itemId
-            ? [1, 2, 3].map((m) => plan(j, id, 1, m))
-            : [plan(j, id, 1, 4, true)],
-        );
+        .map((j) => calculate(j, id, 1, true));
       const rank = (a: (typeof options)[number]) =>
-        a.error
-          ? -Infinity
-          : f.sort.find((r) => r.field !== "sold")?.field === "hour"
-            ? a.hour
-            : a.each;
+        a.error ? -Infinity : f.sort.field === "hour" ? a.hour : a.each;
       options.sort((a, b) => rank(b) - rank(a));
       const a = options[0];
       if (!a || (!a.error && f.min !== "" && a.each < +f.min)) continue;
@@ -437,7 +375,8 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
     return result.sort((x, y) => {
       const incomplete = Number(!!x.a.error) - Number(!!y.a.error);
       if (incomplete) return incomplete;
-      for (const { field, desc } of f.sort) {
+      {
+        const { field, desc } = f.sort;
         const a = field === "sold" ? x.sold : x.a[field],
           b = field === "sold" ? y.sold : y.a[field];
         if (Number.isFinite(a) !== Number.isFinite(b))
@@ -447,6 +386,84 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       return x.a.id.localeCompare(y.a.id);
     });
   }
-  return { by, sale, plan, mission, rows, quote };
+  return {
+    by,
+    sale,
+    calculate,
+    mission,
+    rows,
+    quote,
+    grades: resolveGrades(d),
+  };
 }
-export type Plan = ReturnType<ReturnType<typeof calculator>["plan"]>;
+
+export type Grade = { value: number; source: string; estimated: boolean };
+export function resolveGrades(d: Base) {
+  const result: Record<string, Grade> = {};
+  const levels = new Map<number, number>();
+  const observed = new Map<string, Set<number>>();
+  const recipes: Job[] = [];
+  function vote(map: Map<string, Set<number>>, id: string, g: number) {
+    if (!map.has(id)) map.set(id, new Set());
+    map.get(id)!.add(g);
+  }
+  function put(id: string, value: number, source: string, estimated = false) {
+    if (value > 0 && !result[id]) result[id] = { value, source, estimated };
+  }
+  for (const x of Object.values(d.items)) {
+    if (x.grade) put(x.id, x.grade, "Грейд предмета");
+    const explicit = x.name?.match(/\bGrade\s+(\d+)\b/i);
+    if (explicit) put(x.id, Number(explicit[1]), "Из названия предмета");
+  }
+  for (const j of Object.values(d.jobs)) {
+    if (j.itemId) {
+      recipes.push(j);
+      if (j.grade) vote(observed, j.itemId, j.grade);
+    } else if (j.grade) {
+      levels.set(
+        j.grade,
+        Math.min(levels.get(j.grade) ?? Infinity, j.skillLevel),
+      );
+      for (const r of j.normal) vote(observed, r.id, j.grade);
+    }
+  }
+  for (const [id, set] of observed)
+    if (set.size === 1) put(id, [...set][0], "Грейд источника");
+  const thresholds = [...levels].sort((a, b) => b[1] - a[1]);
+  const fromSkill = new Map<string, Set<number>>();
+  for (const j of recipes) {
+    const g = thresholds.find(([, min]) => j.skillLevel >= min)?.[0];
+    if (g) vote(fromSkill, j.itemId!, g);
+  }
+  // Only inherit a grade when the known ingredients agree.
+  for (let round = 0; round < 8; round++) {
+    const candidates = new Map<string, Set<number>>();
+    for (const j of recipes)
+      if (!result[j.itemId!]) {
+        const known = j.materials
+          .map((a) => result[a.id]?.value)
+          .filter(Boolean);
+        if (known.length >= Math.ceil(j.materials.length / 2))
+          for (const g of known) vote(candidates, j.itemId!, g);
+      }
+    let changed = false;
+    for (const [id, set] of candidates)
+      if (set.size === 1) {
+        put(id, [...set][0], "По грейдам ингредиентов", true);
+        changed = true;
+      }
+    if (!changed) break;
+  }
+  for (const [id, set] of fromSkill)
+    if (set.size === 1)
+      put(id, [...set][0], "По требуемому навыку и порогам миссий", true);
+  const usages = new Map<string, Set<number>>();
+  for (const j of recipes) {
+    const g = result[j.itemId!]?.value;
+    if (g) for (const a of j.materials) vote(usages, a.id, g);
+  }
+  for (const [id, set] of usages)
+    if (set.size === 1 && !observed.has(id))
+      put(id, [...set][0], "По рецептам с этим материалом", true);
+  return result;
+}

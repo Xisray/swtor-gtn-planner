@@ -37,9 +37,41 @@ for (const skill of "treasure-hunting investigation diplomacy underworld-trading
   }
   Object.assign(rewards, d.missions);
 }
+// The profession-specific descriptions include grades absent from recipes.
+const grades = {};
+for (const skill of [
+  "artifice",
+  "synthweaving",
+  "armormech",
+  "armstech",
+  "cybertech",
+  "biochem",
+]) {
+  const url =
+    root +
+    "ajax/getCraftingMaterials.php?patch=" +
+    patch +
+    "&lang=en&skill=" +
+    skill;
+  const d = JSON.parse(await read(url));
+  if (
+    d.schema !== 1 ||
+    d.patch !== patch ||
+    d.skill !== skill ||
+    !Array.isArray(d.materials)
+  )
+    throw Error(skill);
+  for (const item of d.materials) {
+    if (typeof item.id !== "string") throw Error("Invalid material ID");
+    const grade = item.description?.match(/^\s*Grade\s+(\d+)\b/i);
+    if (grade) grades[item.id] = Number(grade[1]);
+    if (item.icon) icons[item.id] ??= item.icon;
+  }
+}
+console.log(Object.keys(grades).length, "material grades");
 await mkdir("public/data", { recursive: true });
 await writeFile(
   "public/data/catalog.json",
-  JSON.stringify({ patch, rewards, names, icons }),
+  JSON.stringify({ patch, rewards, names, icons, grades }),
 );
 console.log(patch, Object.keys(rewards).length, "observations");

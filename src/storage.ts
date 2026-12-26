@@ -69,7 +69,8 @@ export function normalize(c: any, g: any, files: any[], offline = false): Base {
     d.items[id] = {
       id,
       name: prev?.name || name || id,
-      icon: prev?.icon || icon,
+      icon: prev?.icon || c.icons?.[id] || icon,
+      grade: c.grades?.[id] ?? prev?.grade,
       quality: prev?.quality || quality,
     };
   }
@@ -87,6 +88,12 @@ export function normalize(c: any, g: any, files: any[], offline = false): Base {
         for (const a of j.materials) item(a.id, a.name, a.icon, a.quality);
       }
       const normal = c.rewards[j.id]?.normal || [];
+      if (!j.itemId && j.grade) {
+        for (const discovery of [j.discovery, ...(j.discoveries || [])]) {
+          const x = d.items[discovery?.id];
+          if (x) x.grade ??= j.grade;
+        }
+      }
       for (const a of normal) item(a.id, c.names[a.id]);
       d.jobs[j.id] = {
         id: j.id,

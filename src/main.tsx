@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   calculator,
   groups,
-  modes,
   columns,
   type SortField,
   defaults,
@@ -14,7 +13,7 @@ import {
 import { key, readDB, label, fmt, time, mergeData, type DB } from "./model";
 import { fetchData, servers } from "./storage";
 import { Editor, Icon, Select, Modal, skillIcon } from "./ui";
-import { Card, ItemLink, type Draft } from "./card";
+import { Card, ItemLink, GradeLabel } from "./card";
 import { Transfer } from "./transfer";
 import { PatchEditor } from "./patch";
 import "./style.css";
@@ -27,9 +26,10 @@ function App() {
     [tick, reload] = useState(0),
     [busy, wait] = useState(true);
   const [panel, show] = useState(""),
+    [category, chooseCategory] = useState("Предметы"),
     [visible, more] = useState(100),
     [query, search] = useState(""),
-    [stack, nav] = useState<{ id: string; draft: Draft }[]>([]),
+    [stack, nav] = useState<{ id: string; qty: number }[]>([]),
     [target, edit] = useState(""),
     [page, turn] = useState(0);
   const s = db.server,
@@ -66,8 +66,7 @@ function App() {
     }
   }
   function open(k: string) {
-    if (stack.at(-1)?.id !== k)
-      nav([...stack, { id: k, draft: { qty: 1, limits: [], plans: {} } }]);
+    if (stack.at(-1)?.id !== k) nav([...stack, { id: k, qty: 1 }]);
   }
   const id = stack.at(-1)?.id;
   useEffect(() => {
@@ -89,22 +88,11 @@ function App() {
     };
   }, [s, tick]);
   const d = useMemo(() => raw && mergeData(raw, db.fixes), [raw, db.fixes]);
-  const calc = useMemo(
-    () => h && d && calculator(d, h, fee, f.stock),
-    [h, d, fee, f.stock],
-  );
+  const calc = useMemo(() => h && d && calculator(d, h, fee), [h, d, fee]);
   const rows = useMemo(() => calc?.rows(f) || [], [calc, f]);
   const sortFields = Object.keys(columns) as SortField[];
-  const unused = sortFields.filter((k) => !f.sort.some((r) => r.field === k));
-  function sortBy(field: SortField, add = false) {
-    const index = f.sort.findIndex((r) => r.field === field);
-    if (index >= 0)
-      filter({
-        sort: f.sort.map((r) =>
-          r.field === field ? { field, desc: !r.desc } : r,
-        ),
-      });
-    else filter({ sort: [...(add ? f.sort : []), { field, desc: true }] });
+  function sortBy(field: SortField) {
+    filter({ sort: { field, desc: f.sort.field !== field || !f.sort.desc } });
   }
   const provisional =
     fee === ""
@@ -128,24 +116,65 @@ function App() {
   }
   const matches = (a: { name: string; id: string }) =>
     (a.name + " " + a.id).toLowerCase().includes(query.toLowerCase());
-  const ctx = d && calc && { d, h, calc, save, edit, open };
+  const ctx = d && calc && { d, h, calc, edit, open };
   const link = (k: string) => <ItemLink d={d!} open={open} id={k} />;
+  const records =
+    !d || panel !== "Общая база"
+      ? []
+      : [
+          ...(category === "Предметы" ||
+          category === "Без грейда" ||
+          category === "Неполные данные" ||
+          category === "Поправки"
+            ? Object.values(d.items)
+                .filter(
+                  (x) =>
+                    matches(x) &&
+                    (category === "Предметы" ||
+                      (category === "Без грейда" && !calc?.grades[x.id]) ||
+                      (category === "Неполные данные" &&
+                        !d.market[x.id]?.price) ||
+                      (category === "Поправки" && db.fixes["item:" + x.id])),
+                )
+                .map((x) => ({
+                  key: "item:" + x.id,
+                  name: x.name,
+                  id: x.id,
+                  reason: category === "Неполные данные" ? "Нет цены" : "",
+                }))
+            : []),
+          ...(["Рецепты", "Миссии", "Неполные данные", "Поправки"].includes(
+            category,
+          )
+            ? Object.values(d.jobs)
+                .filter(
+                  (j) =>
+                    matches(j) &&
+                    ((category === "Рецепты" && j.itemId) ||
+                      (category === "Миссии" && !j.itemId) ||
+                      (category === "Неполные данные" &&
+                        !(j.itemId ? j.materials : j.normal).length) ||
+                      (category === "Поправки" && db.fixes["job:" + j.id])),
+                )
+                .map((j) => ({
+                  key: "job:" + j.id,
+                  name: j.name,
+                  id: j.itemId,
+                  reason:
+                    category === "Неполные данные"
+                      ? j.itemId
+                        ? "Нет состава"
+                        : "Нет наград"
+                      : label(j.skill),
+                }))
+            : []),
+        ];
   const title = target
     ? "Общая база · редактор"
     : id
       ? d?.items[id]?.name || id
       : panel;
   const indicator = (k: string) => (db.fixes[k] ? " ✦" : "");
-  const stock = (
-    <label className="check">
-      <input
-        type="checkbox"
-        checked={f.stock}
-        onChange={() => filter({ stock: !f.stock })}
-      />{" "}
-      Использовать склад
-    </label>
-  );
   const timeStamp = d && new Date(d.asOf).toLocaleString("ru-RU");
   return (
     <div className="app SWTOR">
@@ -198,21 +227,7 @@ function App() {
                   }}
                 />
               </label>
-              <button
-                className="star"
-                disabled={ix === 0}
-                title={
-                  ix === 0
-                    ? "Выбран первым при открытии сервера"
-                    : "Этот персонаж будет выбираться при открытии сервера"
-                }
-                onClick={() => {
-                  profile({ heroes: [h, ...heroes.filter((y) => y !== h)] });
-                  pick(0);
-                }}
-              >
-                {ix === 0 ? "★ Основной" : "☆ Сделать основным"}
-              </button>
+
               <button
                 aria-label="Добавить персонажа"
                 title="Добавить персонажа"
@@ -271,7 +286,7 @@ function App() {
             <div className="line heading">
               <h1>Прибыльность</h1>
               <div className="spacer" />
-              {["Доступность", "Склад", "Пресеты", "Общая база"].map((x) => (
+              {["Доступность", "Пресеты", "Общая база"].map((x) => (
                 <button disabled={!d} key={x} onClick={() => show(x)}>
                   {x}
                 </button>
@@ -326,62 +341,8 @@ function App() {
                     onChange={(e) => filter({ min: e.target.value })}
                   />
                 </label>
-                {stock}
+
                 <button onClick={() => filter(defaults)}>Сбросить</button>
-              </div>
-              <div className="sorting line">
-                <small>СОРТИРОВКА</small>
-                {f.sort.map(({ field, desc }, i) => (
-                  <div className="sortChip" key={field}>
-                    <button
-                      title="Изменить направление"
-                      onClick={() => sortBy(field)}
-                    >
-                      <b>{i + 1}</b> {columns[field]} {desc ? "↓" : "↑"}
-                    </button>
-                    {i > 0 && (
-                      <button
-                        aria-label={"Повысить приоритет " + columns[field]}
-                        title="Повысить приоритет"
-                        onClick={() => {
-                          const sort = [...f.sort];
-                          [sort[i - 1], sort[i]] = [sort[i], sort[i - 1]];
-                          filter({ sort });
-                        }}
-                      >
-                        ←
-                      </button>
-                    )}
-                    {f.sort.length > 1 && (
-                      <button
-                        aria-label={"Убрать " + columns[field]}
-                        onClick={() =>
-                          filter({
-                            sort: f.sort.filter((r) => r.field !== field),
-                          })
-                        }
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {!!unused.length && (
-                  <select
-                    aria-label="Добавить поле сортировки"
-                    value=""
-                    onChange={(e) => sortBy(e.target.value as SortField, true)}
-                  >
-                    <option value="" disabled>
-                      ＋ Добавить поле
-                    </option>
-                    {unused.map((k) => (
-                      <option key={k} value={k}>
-                        {columns[k]}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
               <div className="scroll">
                 <table>
@@ -391,25 +352,30 @@ function App() {
                       <th>Профессия</th>
                       <th>Грейд</th>
                       <th>GTN / шт.</th>
-                      {sortFields.map((k) => {
-                        const i = f.sort.findIndex((r) => r.field === k);
-                        return (
-                          <th key={k}>
-                            <button
-                              title="Нажмите для сортировки. Shift + клик добавит поле"
-                              className={i >= 0 ? "sorted" : ""}
-                              onClick={(e) => sortBy(k, e.shiftKey)}
-                            >
-                              {columns[k]}{" "}
-                              {i >= 0
-                                ? (f.sort[i].desc ? "↓" : "↑") +
-                                  (f.sort.length > 1 ? String(i + 1) : "")
-                                : "↕"}
-                            </button>
-                          </th>
-                        );
-                      })}
-                      <th>Получение</th>
+                      {sortFields.map((k) => (
+                        <th
+                          key={k}
+                          aria-sort={
+                            f.sort.field === k
+                              ? f.sort.desc
+                                ? "descending"
+                                : "ascending"
+                              : "none"
+                          }
+                        >
+                          <button
+                            className={f.sort.field === k ? "sorted" : ""}
+                            onClick={() => sortBy(k)}
+                          >
+                            {columns[k]}{" "}
+                            {f.sort.field === k
+                              ? f.sort.desc
+                                ? "↓"
+                                : "↑"
+                              : "↕"}
+                          </button>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -433,11 +399,7 @@ function App() {
                               options
                                 .map(
                                   (x) =>
-                                    x.j.name +
-                                    " · " +
-                                    modes[x.mode] +
-                                    " · " +
-                                    (x.error || fmt(x.each)),
+                                    x.j.name + " · " + (x.error || fmt(x.each)),
                                 )
                                 .join("\n")
                             }
@@ -450,7 +412,9 @@ function App() {
                               </button>
                             </td>
                             <td>{label(a.j.skill)}</td>
-                            <td>{a.j.grade ?? "—"}</td>
+                            <td>
+                              <GradeLabel grade={calc!.grades[k]} />
+                            </td>
                             <td>{fmt(p?.price)}</td>
                             <td>{fmt(p?.sold7d)}</td>
                             {a.error ? (
@@ -467,7 +431,6 @@ function App() {
                                 </td>
                               </>
                             )}
-                            <td>{modes[a.mode]}</td>
                           </tr>
                         );
                       })}
@@ -501,13 +464,14 @@ function App() {
         <footer>
           Данные и изображения ·{" "}
           <a href="https://swtor.jedipedia.net/en/crew-skills">Jedipedia</a>　
-          /　 Покупка оценивается по минимальной цене GTN.
+          /　 ≈ Оценочный грейд · Покупка по минимальной цене GTN.
         </footer>
       </main>
       {title && (
         <Modal title={title} close={close}>
           {target && raw && d ? (
             <PatchEditor
+              grades={calc?.grades || {}}
               target={target}
               d={d}
               base={raw}
@@ -520,28 +484,16 @@ function App() {
           ) : id && ctx ? (
             <Card
               key={id}
-              draft={stack.at(-1)!.draft}
-              updateDraft={(data) =>
+              {...ctx}
+              id={id}
+              qty={stack.at(-1)!.qty}
+              setQty={(qty) =>
                 nav((prev) =>
-                  prev.map((entry, i) =>
-                    i === prev.length - 1
-                      ? { ...entry, draft: { ...entry.draft, ...data } }
-                      : entry,
+                  prev.map((e, i) =>
+                    i === prev.length - 1 ? { ...e, qty } : e,
                   ),
                 )
               }
-              {...ctx}
-              id={id}
-              stock={f.stock}
-              toggle={() => {
-                nav((prev) =>
-                  prev.map((x) => ({
-                    ...x,
-                    draft: { ...x.draft, limits: [] },
-                  })),
-                );
-                filter({ stock: !f.stock });
-              }}
               fee={fee}
             />
           ) : (
@@ -586,8 +538,8 @@ function App() {
                     {h.name} · {s}
                   </h3>
                   <p>
-                    Склад, пресеты и отметки доступности этого персонажа будут
-                    удалены. Остальные персонажи и общая база сохранятся.
+                    Пресеты и отметки доступности этого персонажа будут удалены.
+                    Остальные персонажи и общая база сохранятся.
                   </p>
                   <div className="line">
                     <button onClick={() => show("Персонаж")}>Отмена</button>
@@ -641,7 +593,7 @@ function App() {
                   ))}
                 </>
               )}
-              {["Доступность", "Склад", "Общая база"].includes(panel) && (
+              {["Доступность", "Общая база"].includes(panel) && (
                 <input
                   type="search"
                   placeholder="Название или ID"
@@ -651,39 +603,6 @@ function App() {
                     more(100);
                   }}
                 />
-              )}
-              {d && panel === "Склад" && (
-                <>
-                  {stock}
-                  {Object.values(d.items)
-                    .filter((x) => (query ? matches(x) : h.stock[x.id] > 0))
-                    .slice(0, visible)
-                    .map((x) => (
-                      <p className="line" key={x.id}>
-                        {link(x.id)}
-                        <input
-                          type="number"
-                          min={0}
-                          value={h.stock[x.id] || 0}
-                          onChange={(e) =>
-                            save({
-                              ...h,
-                              stock: {
-                                ...h.stock,
-                                [x.id]: Math.max(
-                                  0,
-                                  Math.floor(+e.target.value),
-                                ),
-                              },
-                            })
-                          }
-                        />
-                      </p>
-                    ))}
-                  {!query && (
-                    <p>Для добавления предмета введите его название или ID.</p>
-                  )}
-                </>
               )}
               {d &&
                 panel === "Доступность" &&
@@ -711,62 +630,62 @@ function App() {
                   ))}
               {d && panel === "Общая база" && (
                 <>
-                  <p>
-                    <button onClick={() => edit("item:new")}>+ Предмет</button>{" "}
-                    <button onClick={() => edit("job:new")}>+ Миссия</button>
-                  </p>
-                  <p>Рецепт добавляется из карточки готового предмета.</p>
-                  {Object.keys(db.fixes).map((k) => (
-                    <button key={k} onClick={() => edit(k)}>
-                      ✦ {k}
+                  <div className="line dbtools">
+                    <Select
+                      options={[
+                        "Предметы",
+                        "Без грейда",
+                        "Рецепты",
+                        "Миссии",
+                        "Поправки",
+                        "Неполные данные",
+                      ]}
+                      value={category}
+                      onChange={(x) => {
+                        chooseCategory(x);
+                        more(100);
+                      }}
+                    />
+                    <span>{records.length} записей</span>
+                    <div className="spacer" />
+                    <button onClick={() => edit("item:new")}>＋ Предмет</button>
+                    <button onClick={() => edit("job:new:choose")}>
+                      ＋ Рецепт
                     </button>
+                    <button onClick={() => edit("job:new")}>＋ Миссия</button>
+                  </div>
+                  {records.slice(0, visible).map((r) => (
+                    <div
+                      key={r.key}
+                      className="line dbrow"
+                      title={"ID " + r.key.split(":")[1]}
+                    >
+                      {r.id && r.key.startsWith("item:") ? (
+                        link(r.id)
+                      ) : (
+                        <span>
+                          {r.id && <Icon item={d.items[r.id]} />} {r.name}
+                        </span>
+                      )}
+                      <div className="spacer" />
+                      {r.reason}
+                      {r.id && (
+                        <span>
+                          Грейд <GradeLabel grade={calc?.grades[r.id]} />
+                        </span>
+                      )}
+                      <button onClick={() => edit(r.key)}>
+                        {indicator(r.key)} Изменить
+                      </button>
+                    </div>
                   ))}
-                  <h3>Неполные данные</h3>
-                  {Object.values(d.jobs)
-                    .filter(
-                      (j) =>
-                        matches(j) &&
-                        !(j.itemId ? j.materials : j.normal).length,
-                    )
-                    .slice(0, visible)
-                    .map((j) => (
-                      <p key={j.id}>
-                        <button onClick={() => edit("job:" + j.id)}>
-                          {j.name} · {j.itemId ? "нет состава" : "нет наград"}
-                        </button>
-                      </p>
-                    ))}
-                  {Object.values(d.items)
-                    .filter((x) => matches(x) && !d.market[x.id]?.price)
-                    .slice(0, visible)
-                    .map((x) => (
-                      <p key={x.id}>
-                        {link(x.id)} · нет цены{" "}
-                        <button onClick={() => edit("item:" + x.id)}>
-                          Правка
-                        </button>
-                      </p>
-                    ))}
+                  {records.length > visible && (
+                    <button onClick={() => more(visible + 100)}>
+                      Показать ещё
+                    </button>
+                  )}
                 </>
               )}
-              {d &&
-                ((panel === "Склад" &&
-                  Object.values(d.items).filter((x) =>
-                    query ? matches(x) : h.stock[x.id] > 0,
-                  ).length > visible) ||
-                  (panel === "Общая база" &&
-                    (Object.values(d.jobs).filter(
-                      (j) =>
-                        matches(j) &&
-                        !(j.itemId ? j.materials : j.normal).length,
-                    ).length > visible ||
-                      Object.values(d.items).filter(
-                        (x) => matches(x) && !d.market[x.id]?.price,
-                      ).length > visible))) && (
-                  <button onClick={() => more(visible + 100)}>
-                    Показать ещё
-                  </button>
-                )}
             </>
           )}
         </Modal>

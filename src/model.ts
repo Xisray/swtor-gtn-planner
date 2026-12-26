@@ -66,6 +66,8 @@ const num = (n: any) => Number.isSafeInteger(n) && n >= 0;
 export function checkRecord(v: any, type: string) {
   if (!idOK(v.id) || typeof v.name !== "string" || !v.name.trim())
     throw Error("Нужны строковый ID и название");
+  if (v.grade != null && (!num(v.grade) || !v.grade))
+    throw Error("Грейд должен быть положительным целым числом");
   if (type === "item") {
     if (v.icon != null && typeof v.icon !== "string")
       throw Error("Неверная иконка");
@@ -102,24 +104,22 @@ export function checkDB(db: DB, base?: Base) {
   delete (db as any).theme;
   const filters = (f: Filters & { hour?: boolean; mode?: number }) => {
     if (f && !f.sort && typeof f.hour === "boolean")
-      f.sort = [{ field: f.hour ? "hour" : "each", desc: true }];
+      f.sort = { field: f.hour ? "hour" : "each", desc: true };
     if (f) {
       delete f.hour;
       delete f.mode;
+      delete (f as any).stock;
+      if (Array.isArray(f.sort)) f.sort = f.sort[0];
     }
     if (
       !f ||
       typeof f.query !== "string" ||
-      !Array.isArray(f.sort) ||
-      !f.sort.length ||
-      f.sort.some(
-        (r) => !Object.hasOwn(columns, r.field) || typeof r.desc !== "boolean",
-      ) ||
-      new Set(f.sort.map((x) => x.field)).size !== f.sort.length ||
+      !f.sort ||
+      !Object.hasOwn(columns, f.sort.field) ||
+      typeof f.sort.desc !== "boolean" ||
       typeof f.group !== "string" ||
       typeof f.min !== "string" ||
-      typeof f.sold !== "string" ||
-      typeof f.stock !== "boolean"
+      typeof f.sold !== "string"
     )
       fail();
   };
@@ -145,8 +145,7 @@ export function checkDB(db: DB, base?: Base) {
         Object.keys(h.skills).length !== 3
       )
         fail();
-      for (const [k, n] of Object.entries(h.stock))
-        if (!idOK(k) || !num(n)) fail();
+      delete (h as any).stock;
       Object.values(h.presets).forEach(filters);
     }
   }
@@ -169,6 +168,20 @@ export function checkDB(db: DB, base?: Base) {
 export function readDB(): DB {
   try {
     const b = JSON.parse(localStorage.getItem(key) || "null");
+    if (
+      b?.servers &&
+      Object.values(b.servers).some((s: any) =>
+        s.heroes?.some((h: any) => Object.keys(h.stock || {}).length),
+      )
+    ) {
+      try {
+        if (!localStorage.getItem(key + "-before-simplification"))
+          localStorage.setItem(
+            key + "-before-simplification",
+            JSON.stringify(b),
+          );
+      } catch {}
+    }
     checkDB(b);
     return b;
   } catch {

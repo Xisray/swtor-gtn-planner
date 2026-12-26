@@ -9,7 +9,7 @@ import {
 } from "../src/engine.ts";
 const hero = {
   skills: { artifice: 20, archaeology: 10 },
-  stock: {},
+
   known: [],
 };
 const price = (price, quantity = 100) => ({
@@ -38,8 +38,8 @@ const mission = {
   cost: 120,
   normal: [reward("x", "1–3"), reward("y", "4", "50%")],
 };
-function solve(jobs, market, stock = {}) {
-  return calculator({ jobs, market, items: {} }, { ...hero, stock }, "0", true);
+function solve(jobs, market) {
+  return calculator({ jobs, market, items: {} }, hero, "0");
 }
 test("sale and commission", () => {
   assert.equal(net({ ...price(2000), median7d: 1875 }, "20"), 1500);
@@ -58,9 +58,11 @@ test("requirements and discovery", () => {
 test("shares, expected rewards and rounded launches", () => {
   const c = solve([mission], { x: price(100), y: price(50) });
   assert.equal(c.mission(mission, "x").share, 80);
-  assert.equal(c.plan(mission, "x", 3, 4).profit, 240);
+  assert.equal(c.calculate(mission, "x", 3).profit, 240);
   assert.equal(c.rows(defaults)[0].a.hour, 3600);
-  assert.ok(solve([mission], { x: price(100) }).plan(mission, "x", 1, 4).error);
+  assert.ok(
+    solve([mission], { x: price(100) }).calculate(mission, "x", 1).error,
+  );
 });
 test("partial GTN purchases can combine with two launches", () => {
   const r = recipe("a", 1, mat("x", 12));
@@ -69,46 +71,26 @@ test("partial GTN purchases can combine with two launches", () => {
     x: price(10, 8),
     y: price(10),
   });
-  assert.match(c.plan(r, "a", 1, 1).error, /8\/12/);
-  const a = c.plan(r, "a", 1, 3);
+  assert.equal(c.quote(r, 1).missing, 4);
+  const a = c.calculate(r, "a", 1);
   assert.equal(a.buy.x, 8);
   assert.equal(a.launch, 240);
   assert.equal(a.cost, 200);
   assert.equal(a.ms, 300000);
 });
-test("shared stock, rounding, intermediates, no mutation", () => {
+test("intermediate quantities round up and shared demand is pooled", () => {
   const r = recipe("a", 2, mat("b", 1), mat("c", 1));
   const b = recipe("b", 3, mat("x", 2)),
     c = recipe("c", 1, mat("x", 1));
-  const stock = { x: 4, c: 1 };
-  const a = solve(
-    [r, b, c],
-    { a: price(100), x: price(10), c: price(40) },
-    stock,
-  ).plan(r, "a", 3, 2);
-  assert.equal(a.output, 4);
-  assert.equal(a.left.b, 1);
-  assert.equal(a.used.x, 3);
-  assert.equal(a.profit, 330);
-  assert.deepEqual(stock, { x: 4, c: 1 });
-});
-test("unknown stock value keeps current spending", () => {
-  const r = recipe("a", 1, mat("b", 1), mat("c", 1));
-  const a = solve([r], { a: price(2), c: price(1) }, { b: 1 }).plan(
+  const a = solve([r, b, c], { a: price(100), x: price(10) }).calculate(
     r,
     "a",
-    1,
-    1,
+    3,
   );
-  assert.equal(a.cash, 1);
-  assert.ok(a.error);
-});
-test("stock limits are hard constraints even with cheap listings", () => {
-  const r = recipe("a", 1, mat("x", 2));
-  const c = solve([r], { a: price(50), x: price(1) }, { x: 3 });
-  assert.equal(c.plan(r, "a", 2, 3, false, ["x"]).exhausted, true);
-  assert.equal(c.plan(r, "a", 1, 3, false, ["x"]).used.x, 2);
-  assert.equal(c.plan(r, "a", 2, 3).buy.x, 1);
+  assert.equal(a.output, 4);
+  assert.equal(a.left.b, 1);
+  assert.equal(a.buy.x, 4);
+  assert.equal(a.profit, 360);
 });
 test("mixed search accounts for shared lot limits and rounded yields across branches", () => {
   const r = recipe("a", 1, mat("b", 3), mat("c", 2));
@@ -119,16 +101,16 @@ test("mixed search accounts for shared lot limits and rounded yields across bran
     b: price(7),
     c: price(5),
     x: price(2, 5),
-  }).plan(r, "a", 1, 3);
+  }).calculate(r, "a", 1);
   assert.equal(a.cost, 17);
   assert.equal(a.buy.x, 5);
   assert.equal(a.buy.b, 1);
 });
 test("self-referential recipes are not free", () => {
   const r = recipe("a", 1, mat("a", 1));
-  assert.ok(solve([r], { a: price(10) }).plan(r, "a", 1, 3).error);
+  assert.ok(solve([r], { a: price(10) }).calculate(r, "a", 1).error);
 });
-test("multi-key sorting respects directions and keeps unavailable results last", () => {
+test("single-key sorting respects directions and keeps unavailable results last", () => {
   const c = solve(
     ["a", "b", "c", "d"].map((k) => recipe(k, 1, mat("x", 1))),
     {
@@ -143,30 +125,18 @@ test("multi-key sorting respects directions and keeps unavailable results last",
     c
       .rows({
         ...defaults,
-        sort: [
-          { field: "sold", desc },
-          { field: "each", desc: !desc },
-        ],
+        sort: { field: "sold", desc },
       })
       .map((x) => x.a.id);
-  assert.deepEqual(ids(true), ["c", "b", "a", "d"]);
+  assert.deepEqual(ids(true), ["c", "a", "b", "d"]);
   assert.deepEqual(ids(false), ["a", "b", "c", "d"]);
 });
-test("manual procurement, stock and full GTN comparison", () => {
+test("full quote accounts for batch size and limits", () => {
   const a = recipe("a", 2, mat("b", 2), mat("x", 1));
-  const b = recipe("b", 1, mat("y", 1));
-  const c = solve(
-    [a, b],
-    { a: price(100), b: price(30, 3), x: price(5), y: price(1) },
-    { b: 1 },
-  );
+  const c = solve([a], { a: price(100), b: price(30, 3), x: price(5) });
   assert.deepEqual(c.quote(a, 3), { full: 130, partial: 100, missing: 1 });
-  const p = (choices) => c.plan(a, "a", 3, 3, false, [], choices);
-  assert.equal(p({ b: "buy" }).cash, 100);
-  assert.equal(p({ b: "work", x: "buy" }).cash, 13);
-  assert.ok(p({ x: "work" }).error);
 });
-import { blank, checkDB } from "../src/model.ts";
+import { blank, checkDB, mergeData, checkRecord } from "../src/model.ts";
 test("old filter and preset data keep the selected sort field", () => {
   const db = blank();
   const legacy = {
@@ -186,7 +156,53 @@ test("old filter and preset data keep the selected sort field", () => {
     presets: { old: legacy },
   });
   checkDB(db);
-  assert.deepEqual(db.filter.sort, [{ field: "hour", desc: true }]);
+  assert.deepEqual(db.filter.sort, { field: "hour", desc: true });
   assert.deepEqual(legacy.sort, db.filter.sort);
   assert.equal("mode" in legacy, false);
+});
+test("grade estimates and item overrides", () => {
+  const base = {
+    items: {
+      1: { id: "1", name: "Gem" },
+      2: { id: "2", name: "Ring" },
+      3: { id: "3", name: "Ore" },
+    },
+    jobs: {
+      m: { ...mission, grade: 2, normal: [reward("1", "1")] },
+      r: recipe("2", 1, mat("1", 2)),
+    },
+    market: {},
+  };
+  const g = calculator(base, hero, "").grades;
+  assert.equal(g["1"].value, 2);
+  assert.equal(g["1"].estimated, false);
+  assert.equal(g["2"].value, 2);
+  assert.equal(g["2"].estimated, true);
+  assert.equal(g["3"], undefined);
+  const edited = mergeData(base, { "item:2": { fields: { grade: 7 } } });
+  assert.equal(calculator(edited, hero, "").grades["2"].value, 7);
+  assert.throws(() =>
+    checkRecord({ id: "2", name: "Ring", grade: -1 }, "item"),
+  );
+});
+test("old profiles drop retired controls and retain the first sort key", () => {
+  const db = blank();
+  db.filter = {
+    ...defaults,
+    stock: true,
+    sort: [
+      { field: "sold", desc: false },
+      { field: "each", desc: true },
+    ],
+  };
+  db.servers[db.server].heroes.push({
+    ...hero,
+    skills: { ...hero.skills, diplomacy: 1 },
+    name: "A",
+    presets: {},
+    stock: { 1: 9 },
+  });
+  checkDB(db);
+  assert.deepEqual(db.filter.sort, { field: "sold", desc: false });
+  assert.equal("stock" in db.servers[db.server].heroes[0], false);
 });

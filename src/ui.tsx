@@ -99,7 +99,7 @@ export function Editor({
         if (name)
           save({
             known: [],
-            stock: {},
+
             presets: {},
             ...hero,
             name,

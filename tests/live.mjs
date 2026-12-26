@@ -49,11 +49,11 @@ test(
       {
         skills: { artifice: 700, archaeology: 700, "treasure-hunting": 700 },
         known: [],
-        stock: {},
       },
       "",
-      false,
     );
+    assert.equal(c.grades[id].value, 1);
+    console.log("Grades", Object.keys(c.grades).length);
     console.time("rank");
     const rows = c.rows(defaults);
     console.timeEnd("rank");
