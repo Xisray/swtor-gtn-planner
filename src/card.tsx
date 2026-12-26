@@ -8,7 +8,6 @@ import {
   type Job,
   type calculator,
   type Plan,
-  type Counts,
 } from "./engine";
 import { fmt, time, label } from "./model";
 import { Icon } from "./ui";
@@ -108,32 +107,20 @@ export function Card(
   }
   function constrain(j: Job, mode: number) {
     if (!limits.length) return qty;
-    // Evaluate consumption with the selected stocks treated as binding supplies.
-    const rich = {
-      ...h.stock,
-      ...Object.fromEntries(limits.map((k) => [k, Number.MAX_SAFE_INTEGER])),
-    };
-    const solver = calculatorForLimits(rich);
     let lo = 0,
       hi = Math.ceil(qty / j.quantity);
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2),
-        p = solver.plan(j, id, mid * j.quantity, mode);
-      if (
-        limits.every((k) => (p.used[k] || p.need[k] || 0) <= (h.stock[k] || 0))
-      )
-        lo = mid;
+        p = calc.plan(j, id, mid * j.quantity, mode, false, limits);
+      if (!p.exhausted) lo = mid;
       else hi = mid - 1;
     }
     return lo * j.quantity;
   }
-  function calculatorForLimits(stock: Counts) {
-    return makeCalculator(d, { ...h, stock }, c.fee, true);
-  }
   function variant(j: Job, m: number) {
     const n = j.itemId ? constrain(j, m) : qty;
     if (!n) return <p key={m}>{modes[m]} · Недостаточно выбранных запасов</p>;
-    const a = calc.plan(j, id, n, m);
+    const a = calc.plan(j, id, n, m, false, limits);
     return (
       <section key={m}>
         <div className="line">
@@ -213,7 +200,7 @@ export function Card(
   const materials = new Set<string>();
   function collect(k: string) {
     for (const j of calc.by[k] || [])
-      if (!available(j, h))
+      if (j.itemId && !available(j, h))
         for (const a of j.materials)
           if (!materials.has(a.id)) {
             materials.add(a.id);
@@ -242,11 +229,14 @@ export function Card(
           <input
             type="number"
             min={1}
-            max={10000}
-            value={qty}
-            onChange={(e) =>
-              set(Math.min(10000, Math.max(1, Math.floor(+e.target.value))))
-            }
+            defaultValue={qty}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isSafeInteger(n) && n > 0) set(n);
+            }}
+            onBlur={(e) => {
+              e.target.value = String(qty);
+            }}
           />
         </label>
         <label>
@@ -334,4 +324,3 @@ export function Card(
     </>
   );
 }
-import { calculator as makeCalculator } from "./engine";

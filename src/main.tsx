@@ -25,6 +25,7 @@ function App() {
     [tick, reload] = useState(0),
     [busy, wait] = useState(true);
   const [panel, show] = useState(""),
+    [visible, more] = useState(100),
     [query, search] = useState(""),
     [stack, nav] = useState<string[]>([]),
     [target, edit] = useState(""),
@@ -59,6 +60,7 @@ function App() {
     else {
       show("");
       search("");
+      more(100);
     }
   }
   function open(k: string) {
@@ -527,7 +529,10 @@ function App() {
                   type="search"
                   placeholder="Название или ID"
                   value={query}
-                  onChange={(e) => search(e.target.value)}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    more(100);
+                  }}
                 />
               )}
               {d && panel === "Склад" && (
@@ -535,7 +540,7 @@ function App() {
                   {stock}
                   {Object.values(d.items)
                     .filter((x) => (query ? matches(x) : h.stock[x.id] > 0))
-                    .slice(0, 200)
+                    .slice(0, visible)
                     .map((x) => (
                       <p className="line" key={x.id}>
                         {link(x.id)}
@@ -606,7 +611,7 @@ function App() {
                         matches(j) &&
                         !(j.itemId ? j.materials : j.normal).length,
                     )
-                    .slice(0, 100)
+                    .slice(0, visible)
                     .map((j) => (
                       <p key={j.id}>
                         <button onClick={() => edit("job:" + j.id)}>
@@ -616,7 +621,7 @@ function App() {
                     ))}
                   {Object.values(d.items)
                     .filter((x) => matches(x) && !d.market[x.id]?.price)
-                    .slice(0, 100)
+                    .slice(0, visible)
                     .map((x) => (
                       <p key={x.id}>
                         {link(x.id)} · нет цены{" "}
@@ -627,6 +632,24 @@ function App() {
                     ))}
                 </>
               )}
+              {d &&
+                ((panel === "Склад" &&
+                  Object.values(d.items).filter((x) =>
+                    query ? matches(x) : h.stock[x.id] > 0,
+                  ).length > visible) ||
+                  (panel === "Общая база" &&
+                    (Object.values(d.jobs).filter(
+                      (j) =>
+                        matches(j) &&
+                        !(j.itemId ? j.materials : j.normal).length,
+                    ).length > visible ||
+                      Object.values(d.items).filter(
+                        (x) => matches(x) && !d.market[x.id]?.price,
+                      ).length > visible))) && (
+                  <button onClick={() => more(visible + 100)}>
+                    Показать ещё
+                  </button>
+                )}
             </>
           )}
         </Modal>

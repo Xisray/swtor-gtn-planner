@@ -67,6 +67,7 @@ export function Transfer({
     if (
       i < 0 ||
       file.version !== 1 ||
+      (file.owner !== undefined && typeof file.owner !== "string") ||
       !servers.includes(server) ||
       !data ||
       typeof data !== "object" ||
@@ -106,6 +107,8 @@ export function Transfer({
     }
     if (i === 0 || i === 5) {
       const fixes = i === 0 ? data.fixes : data;
+      if (!base && Object.keys(fixes).length)
+        throw Error("Для проверки поправок дождитесь загрузки каталога");
       count(db.fixes, fixes);
       next.fixes = replace ? fixes : { ...next.fixes, ...fixes };
     }
@@ -127,7 +130,8 @@ export function Transfer({
           .concat(data);
     }
     if (i === 3 || i === 4) {
-      if (created) target.heroes.push(structuredClone(created));
+      if (created && owner === created.name)
+        target.heroes.push(structuredClone(created));
       const dest = target.heroes.find((x) => x.name === owner);
       if (!dest) needs = true;
       else if (i === 3) {
@@ -192,7 +196,7 @@ export function Transfer({
         <>
           <h3>
             {file.kind} · {p.i === 0 || p.i === 5 ? "Все серверы" : file.server}{" "}
-            {file.owner}
+            {[2, 3, 4].includes(p.i) && file.owner}
           </h3>
           <p>
             Новых {p.added} · совпадений {p.same}

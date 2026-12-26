@@ -35,9 +35,28 @@ export function mergeData(base: Base, fixes: DB["fixes"]) {
   const d = { ...base, items: { ...base.items }, jobs: { ...base.jobs } };
   for (const [k, p] of Object.entries(fixes)) {
     const [type, id] = k.split(":");
+    // Keep orphaned edits for review after a patch, but never run partial jobs.
+    if (type === "job" && !d.jobs[id]) {
+      try {
+        checkRecord({ ...p.fields, id }, type);
+      } catch {
+        continue;
+      }
+    }
     if (type === "item")
       d.items[id] = { ...d.items[id], ...p.fields, id } as Item;
-    else d.jobs[id] = { ...d.jobs[id], ...p.fields, id } as Job;
+    else
+      d.jobs[id] = {
+        ...({
+          materials: [],
+          normal: [],
+          cost: 0,
+          quantity: 1,
+        } as Partial<Job>),
+        ...d.jobs[id],
+        ...p.fields,
+        id,
+      } as Job;
   }
   return d;
 }
@@ -46,8 +65,13 @@ const num = (n: any) => Number.isSafeInteger(n) && n >= 0;
 export function checkRecord(v: any, type: string) {
   if (!idOK(v.id) || typeof v.name !== "string" || !v.name.trim())
     throw Error("Нужны строковый ID и название");
-  if (type === "item") return;
+  if (type === "item") {
+    if (v.icon != null && typeof v.icon !== "string")
+      throw Error("Неверная иконка");
+    return;
+  }
   if (
+    (v.grade != null && !num(v.grade)) ||
     !skills.includes(v.skill) ||
     !num(v.skillLevel) ||
     !num(v.timeMs) ||

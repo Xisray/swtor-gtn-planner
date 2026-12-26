@@ -107,7 +107,15 @@ export function index(d: Base) {
 export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
   const by = index(d),
     sale = (id: string) => net(d.market[id], fee);
-  const jobs = (id: string) => (by[id] || []).filter((j) => !available(j, h));
+  const unlocked = new Map<string, Job[]>();
+  function jobs(id: string) {
+    if (!unlocked.has(id))
+      unlocked.set(
+        id,
+        (by[id] || []).filter((j) => !available(j, h)),
+      );
+    return unlocked.get(id)!;
+  }
   function mission(j: Job, id: string) {
     const outputs: Counts = {};
     for (const r of j.normal) sum(outputs, r.id, expected(r));
@@ -120,7 +128,14 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       total > 0 && yieldN > 0 ? (j.cost * sale(id) * yieldN) / total : NaN;
     return { yieldN, share, total, outputs };
   }
-  function plan(j: Job, id: string, qty: number, mode: number, unit = false) {
+  function plan(
+    j: Job,
+    id: string,
+    qty: number,
+    mode: number,
+    unit = false,
+    limits: string[] = [],
+  ) {
     const state = {
       cash: 0,
       value: 0,
@@ -132,6 +147,7 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       buy: {} as Counts,
       steps: [] as { job: Job; runs: number; id: string; cost: number }[],
       error: "",
+      exhausted: false,
     };
     let output = qty;
     function finish(s: typeof state) {
@@ -196,10 +212,47 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       visit(a.id);
     }
     order.reverse();
+    for (const k of limits) {
+      if ((state.need[k] || 0) > (h.stock[k] || 0)) {
+        state.exhausted = true;
+        state.error = "Ограничение склада · " + (d.items[k]?.name || k);
+        return finish(state);
+      }
+    }
+    if (cyclic.has(id)) state.error = "Цикл в составе";
+    // A fractional relaxation gives a lower bound for all unprocessed branches.
+    // Ignore lot limits and allow free stock to avoid pruning a cheaper plan.
+    const floor: Counts = {};
+    for (const k of [...order].reverse()) {
+      let low =
+        mode !== 2 && d.market[k]?.price > 0 ? d.market[k].price : Infinity;
+      if (stock && h.stock[k]) low = 0;
+      if (mode !== 1)
+        for (const sub of jobs(k)) {
+          if (sub.itemId) {
+            const value = sub.materials.reduce(
+              (n, a) => n + (floor[a.id] ?? 0) * a.quantity,
+              0,
+            );
+            low = Math.min(low, value / sub.quantity);
+          } else {
+            const m = mission(sub, k);
+            if (Number.isFinite(m.share))
+              low = Math.min(low, m.share / m.yieldN);
+          }
+        }
+      floor[k] = Number.isFinite(low) ? low : 0;
+    }
     let best: typeof state | undefined, failed: typeof state | undefined;
     const score = (s: typeof state) => s.cash + s.value;
     function walk(i: number, s: typeof state) {
       if (best && score(s) >= score(best)) return;
+      if (best) {
+        let bound = score(s);
+        for (let n = i; n < order.length; n++)
+          bound += (s.need[order[n]] || 0) * floor[order[n]];
+        if (bound >= score(best) - 1e-8) return;
+      }
       if (i === order.length) {
         if (!best || !Number.isFinite(score(best)) || score(s) < score(best))
           best = s;
@@ -215,6 +268,12 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
       }
       const missing = need - held;
       if (!missing) return walk(i + 1, s);
+      if (limits.includes(k)) {
+        s.error = "Ограничение склада · " + (d.items[k]?.name || k);
+        s.exhausted = true;
+        if (!failed || failed.exhausted) failed = s;
+        return;
+      }
       const p = d.market[k],
         limit = mode === 2 || !p?.price ? 0 : Math.min(p.quantity, missing);
       const fork = () => ({
@@ -268,14 +327,18 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
           const yieldN = m?.yieldN ?? sub.quantity;
           if (!(yieldN > 0)) continue;
           const max = Math.ceil(missing / yieldN);
-          for (
-            let n = Math.max(1, Math.ceil((missing - limit) / yieldN));
-            n <= max;
-            n++
-          ) {
+          const min = Math.max(1, Math.ceil((missing - limit) / yieldN));
+          const unitCost = m
+            ? m.share
+            : sub.materials.reduce((n, a) => n + floor[a.id] * a.quantity, 0);
+          const preferWork = unitCost < yieldN * (p?.price || 0);
+          for (let offset = 0; offset <= max - min; offset++) {
+            const n = preferWork ? max - offset : min + offset;
             const q = Math.max(0, Math.ceil(missing - n * yieldN - 1e-9));
             if (q > limit) continue;
             const cost = (m?.share || 0) * n;
+            if (cheapest && s.cash + cost + q * (p?.price || 0) > cheapest.cash)
+              continue;
             if (best && score(s) + cost + q * (p?.price || 0) >= score(best))
               continue;
             const t = fork();

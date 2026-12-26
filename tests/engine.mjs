@@ -103,3 +103,28 @@ test("unknown stock value keeps current spending", () => {
   assert.equal(a.cash, 1);
   assert.ok(a.error);
 });
+test("stock limits are hard constraints even with cheap listings", () => {
+  const r = recipe("a", 1, mat("x", 2));
+  const c = solve([r], { a: price(50), x: price(1) }, { x: 3 });
+  assert.equal(c.plan(r, "a", 2, 3, false, ["x"]).exhausted, true);
+  assert.equal(c.plan(r, "a", 1, 3, false, ["x"]).used.x, 2);
+  assert.equal(c.plan(r, "a", 2, 3).buy.x, 1);
+});
+test("mixed search accounts for shared lot limits and rounded yields across branches", () => {
+  const r = recipe("a", 1, mat("b", 3), mat("c", 2));
+  const b = recipe("b", 2, mat("x", 3)),
+    c = recipe("c", 2, mat("x", 2));
+  const a = solve([r, b, c], {
+    a: price(100),
+    b: price(7),
+    c: price(5),
+    x: price(2, 5),
+  }).plan(r, "a", 1, 3);
+  assert.equal(a.cost, 17);
+  assert.equal(a.buy.x, 5);
+  assert.equal(a.buy.b, 1);
+});
+test("self-referential recipes are not free", () => {
+  const r = recipe("a", 1, mat("a", 1));
+  assert.ok(solve([r], { a: price(10) }).plan(r, "a", 1, 3).error);
+});
