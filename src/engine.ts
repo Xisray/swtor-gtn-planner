@@ -31,13 +31,20 @@ export type Hero = {
   stock: Counts;
   presets: Record<string, Filters>;
 };
+export const columns = {
+  sold: "Продано / 7 дн.",
+  each: "Прибыль / шт.",
+  hour: "Прибыль / ч",
+};
+export type SortField = keyof typeof columns;
+export type SortRule = { field: SortField; desc: boolean };
+export type Choices = Record<string, "buy" | "work" | "auto">;
 export const defaults = {
   query: "",
   group: "Все",
   min: "",
   sold: "",
-  mode: 0,
-  hour: false,
+  sort: [{ field: "each", desc: true }] as SortRule[],
   stock: false,
 };
 export type Filters = typeof defaults;
@@ -135,6 +142,7 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
     mode: number,
     unit = false,
     limits: string[] = [],
+    choices: Choices = {},
   ) {
     const state = {
       cash: 0,
@@ -274,8 +282,12 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
         if (!failed || failed.exhausted) failed = s;
         return;
       }
+      const method = mode === 3 ? choices[k] : undefined;
       const p = d.market[k],
-        limit = mode === 2 || !p?.price ? 0 : Math.min(p.quantity, missing);
+        limit =
+          method === "work" || mode === 2 || !p?.price
+            ? 0
+            : Math.min(p.quantity, missing);
       const fork = () => ({
         ...s,
         used: { ...s.used },
@@ -308,7 +320,7 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
         next(t);
       }
       let reason = "Нет доступной работы";
-      if (mode !== 1)
+      if (mode !== 1 && method !== "buy")
         for (const sub of jobs(k)) {
           if (
             sub.itemId &&
@@ -360,7 +372,7 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
         s.error =
           (d.items[k]?.name || k) +
           " · " +
-          (mode === 1
+          (mode === 1 || method === "buy"
             ? "GTN " + limit + "/" + missing + " за " + limit * (p?.price || 0)
             : reason);
         failed = s;
@@ -368,6 +380,24 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
     }
     walk(0, state);
     return finish(best ?? failed ?? state);
+  }
+  function quote(j: Job, qty: number) {
+    const need: Counts = {};
+    for (const a of j.materials)
+      sum(need, a.id, Math.ceil(qty / j.quantity) * a.quantity);
+    let full = 0,
+      partial = 0,
+      missing = 0;
+    for (const [k, q] of Object.entries(need)) {
+      const p = d.market[k],
+        price = p?.price > 0 ? p.price : 0,
+        available = price ? Math.min(q, p.quantity) : 0;
+      full += price * q;
+      partial += available * price;
+      missing += q - available;
+      if (!price) full = NaN;
+    }
+    return { full: j.materials.length ? full : NaN, partial, missing };
   }
   function rows(f: Filters) {
     const result = [];
@@ -390,22 +420,33 @@ export function calculator(d: Base, h: Hero, fee: string, stock: boolean) {
         )
         .flatMap((j) =>
           j.itemId
-            ? f.mode === 4
-              ? []
-              : f.mode
-                ? [plan(j, id, 1, f.mode)]
-                : [1, 2, 3].map((m) => plan(j, id, 1, m))
+            ? [1, 2, 3].map((m) => plan(j, id, 1, m))
             : [plan(j, id, 1, 4, true)],
         );
       const rank = (a: (typeof options)[number]) =>
-        a.error ? -Infinity : f.hour ? a.hour : a.each;
+        a.error
+          ? -Infinity
+          : f.sort.find((r) => r.field !== "sold")?.field === "hour"
+            ? a.hour
+            : a.each;
       options.sort((a, b) => rank(b) - rank(a));
       const a = options[0];
       if (!a || (!a.error && f.min !== "" && a.each < +f.min)) continue;
-      result.push({ a, options, rank: rank(a) });
+      result.push({ a, options, sold: p?.sold7d });
     }
-    return result.sort((a, b) => b.rank - a.rank);
+    return result.sort((x, y) => {
+      const incomplete = Number(!!x.a.error) - Number(!!y.a.error);
+      if (incomplete) return incomplete;
+      for (const { field, desc } of f.sort) {
+        const a = field === "sold" ? x.sold : x.a[field],
+          b = field === "sold" ? y.sold : y.a[field];
+        if (Number.isFinite(a) !== Number.isFinite(b))
+          return Number.isFinite(a) ? -1 : 1;
+        if (Number.isFinite(a) && a !== b) return desc ? b - a : a - b;
+      }
+      return x.a.id.localeCompare(y.a.id);
+    });
   }
-  return { by, sale, plan, mission, rows };
+  return { by, sale, plan, mission, rows, quote };
 }
 export type Plan = ReturnType<ReturnType<typeof calculator>["plan"]>;

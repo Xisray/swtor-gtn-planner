@@ -286,8 +286,13 @@ export function Transfer({
         <p>
           <button
             onClick={() => {
-              if (confirm("Вернуть данные до импорта?"))
-                apply(JSON.parse(localStorage.getItem(key + "-backup")!));
+              if (confirm("Вернуть данные до импорта?")) {
+                const backup = JSON.parse(
+                  localStorage.getItem(key + "-backup")!,
+                );
+                checkDB(backup);
+                apply(backup);
+              }
             }}
           >
             Восстановить предыдущую копию

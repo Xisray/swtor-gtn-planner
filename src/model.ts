@@ -1,5 +1,6 @@
 import {
   defaults,
+  columns,
   groups,
   skills,
   expected,
@@ -19,14 +20,14 @@ export type Patch = {
 export type DB = {
   server: string;
   servers: Record<string, Server>;
-  theme: string;
+
   fixes: Record<string, Patch>;
   filter: Filters;
 };
 export const blank = (): DB => ({
   server: servers[0],
   servers: Object.fromEntries(servers.map((s) => [s, { fee: "", heroes: [] }])),
-  theme: "SWTOR",
+
   fixes: {},
   filter: defaults,
 });
@@ -98,23 +99,32 @@ export function checkDB(db: DB, base?: Base) {
   const fail = () => {
     throw Error("Неверные данные файла");
   };
-  const filters = (f: Filters) => {
+  delete (db as any).theme;
+  const filters = (f: Filters & { hour?: boolean; mode?: number }) => {
+    if (f && !f.sort && typeof f.hour === "boolean")
+      f.sort = [{ field: f.hour ? "hour" : "each", desc: true }];
+    if (f) {
+      delete f.hour;
+      delete f.mode;
+    }
     if (
       !f ||
       typeof f.query !== "string" ||
-      !num(f.mode) ||
-      f.mode > 4 ||
+      !Array.isArray(f.sort) ||
+      !f.sort.length ||
+      f.sort.some(
+        (r) => !Object.hasOwn(columns, r.field) || typeof r.desc !== "boolean",
+      ) ||
+      new Set(f.sort.map((x) => x.field)).size !== f.sort.length ||
       typeof f.group !== "string" ||
       typeof f.min !== "string" ||
       typeof f.sold !== "string" ||
-      typeof f.hour !== "boolean" ||
       typeof f.stock !== "boolean"
     )
       fail();
   };
   filters(db.filter);
-  if (!servers.includes(db.server) || !["SWTOR", "Modern"].includes(db.theme))
-    fail();
+  if (!servers.includes(db.server)) fail();
   for (const s of servers) {
     const { fee, heroes } = db.servers[s];
     if (

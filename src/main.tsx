@@ -4,6 +4,8 @@ import {
   calculator,
   groups,
   modes,
+  columns,
+  type SortField,
   defaults,
   type Base,
   type Hero,
@@ -12,7 +14,7 @@ import {
 import { key, readDB, label, fmt, time, mergeData, type DB } from "./model";
 import { fetchData, servers } from "./storage";
 import { Editor, Icon, Select, Modal, skillIcon } from "./ui";
-import { Card, ItemLink } from "./card";
+import { Card, ItemLink, type Draft } from "./card";
 import { Transfer } from "./transfer";
 import { PatchEditor } from "./patch";
 import "./style.css";
@@ -27,7 +29,7 @@ function App() {
   const [panel, show] = useState(""),
     [visible, more] = useState(100),
     [query, search] = useState(""),
-    [stack, nav] = useState<string[]>([]),
+    [stack, nav] = useState<{ id: string; draft: Draft }[]>([]),
     [target, edit] = useState(""),
     [page, turn] = useState(0);
   const s = db.server,
@@ -64,9 +66,10 @@ function App() {
     }
   }
   function open(k: string) {
-    nav([...stack, k]);
+    if (stack.at(-1)?.id !== k)
+      nav([...stack, { id: k, draft: { qty: 1, limits: [], plans: {} } }]);
   }
-  const id = stack.at(-1);
+  const id = stack.at(-1)?.id;
   useEffect(() => {
     let active = true;
     wait(true);
@@ -91,6 +94,18 @@ function App() {
     [h, d, fee, f.stock],
   );
   const rows = useMemo(() => calc?.rows(f) || [], [calc, f]);
+  const sortFields = Object.keys(columns) as SortField[];
+  const unused = sortFields.filter((k) => !f.sort.some((r) => r.field === k));
+  function sortBy(field: SortField, add = false) {
+    const index = f.sort.findIndex((r) => r.field === field);
+    if (index >= 0)
+      filter({
+        sort: f.sort.map((r) =>
+          r.field === field ? { field, desc: !r.desc } : r,
+        ),
+      });
+    else filter({ sort: [...(add ? f.sort : []), { field, desc: true }] });
+  }
   const provisional =
     fee === ""
       ? "Прибыль предварительная · комиссия не задана"
@@ -133,7 +148,7 @@ function App() {
   );
   const timeStamp = d && new Date(d.asOf).toLocaleString("ru-RU");
   return (
-    <div className={"app " + db.theme}>
+    <div className="app SWTOR">
       <div className="bar">
         <div className="wrap line">
           <svg
@@ -152,17 +167,7 @@ function App() {
             <small>STAR WARS · THE OLD REPUBLIC</small>
           </div>
           <div className="spacer" />
-          <div className="switch">
-            {["SWTOR", "Modern"].map((t) => (
-              <button
-                key={t}
-                className={db.theme === t ? "active" : ""}
-                onClick={() => change({ ...db, theme: t })}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+
           <button onClick={() => show("Данные JSON")}>⇅　JSON</button>
         </div>
       </div>
@@ -193,7 +198,28 @@ function App() {
                   }}
                 />
               </label>
-              <button onClick={() => show("Новый персонаж")}>＋</button>
+              <button
+                className="star"
+                disabled={ix === 0}
+                title={
+                  ix === 0
+                    ? "Выбран первым при открытии сервера"
+                    : "Этот персонаж будет выбираться при открытии сервера"
+                }
+                onClick={() => {
+                  profile({ heroes: [h, ...heroes.filter((y) => y !== h)] });
+                  pick(0);
+                }}
+              >
+                {ix === 0 ? "★ Основной" : "☆ Сделать основным"}
+              </button>
+              <button
+                aria-label="Добавить персонажа"
+                title="Добавить персонажа"
+                onClick={() => show("Новый персонаж")}
+              >
+                ＋
+              </button>
               <button onClick={() => show("Персонаж")}>Настроить</button>
             </>
           )}
@@ -280,14 +306,7 @@ function App() {
                     onChange={(group) => filter({ group })}
                   />
                 </label>
-                <label>
-                  Расчёт
-                  <Select
-                    options={modes}
-                    value={modes[f.mode]}
-                    onChange={(x) => filter({ mode: modes.indexOf(x) })}
-                  />
-                </label>
+
                 <label>
                   Продано от
                   <input
@@ -310,6 +329,60 @@ function App() {
                 {stock}
                 <button onClick={() => filter(defaults)}>Сбросить</button>
               </div>
+              <div className="sorting line">
+                <small>СОРТИРОВКА</small>
+                {f.sort.map(({ field, desc }, i) => (
+                  <div className="sortChip" key={field}>
+                    <button
+                      title="Изменить направление"
+                      onClick={() => sortBy(field)}
+                    >
+                      <b>{i + 1}</b> {columns[field]} {desc ? "↓" : "↑"}
+                    </button>
+                    {i > 0 && (
+                      <button
+                        aria-label={"Повысить приоритет " + columns[field]}
+                        title="Повысить приоритет"
+                        onClick={() => {
+                          const sort = [...f.sort];
+                          [sort[i - 1], sort[i]] = [sort[i], sort[i - 1]];
+                          filter({ sort });
+                        }}
+                      >
+                        ←
+                      </button>
+                    )}
+                    {f.sort.length > 1 && (
+                      <button
+                        aria-label={"Убрать " + columns[field]}
+                        onClick={() =>
+                          filter({
+                            sort: f.sort.filter((r) => r.field !== field),
+                          })
+                        }
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {!!unused.length && (
+                  <select
+                    aria-label="Добавить поле сортировки"
+                    value=""
+                    onChange={(e) => sortBy(e.target.value as SortField, true)}
+                  >
+                    <option value="" disabled>
+                      ＋ Добавить поле
+                    </option>
+                    {unused.map((k) => (
+                      <option key={k} value={k}>
+                        {columns[k]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <div className="scroll">
                 <table>
                   <thead>
@@ -318,17 +391,24 @@ function App() {
                       <th>Профессия</th>
                       <th>Грейд</th>
                       <th>GTN / шт.</th>
-                      <th>Продано / 7 дн.</th>
-                      {["Прибыль / шт.", "Прибыль / ч"].map((x, i) => (
-                        <th key={x}>
-                          <button
-                            className={f.hour === !!i ? "sorted" : ""}
-                            onClick={() => filter({ hour: !!i })}
-                          >
-                            {x} {f.hour === !!i ? "↓" : ""}
-                          </button>
-                        </th>
-                      ))}
+                      {sortFields.map((k) => {
+                        const i = f.sort.findIndex((r) => r.field === k);
+                        return (
+                          <th key={k}>
+                            <button
+                              title="Нажмите для сортировки. Shift + клик добавит поле"
+                              className={i >= 0 ? "sorted" : ""}
+                              onClick={(e) => sortBy(k, e.shiftKey)}
+                            >
+                              {columns[k]}{" "}
+                              {i >= 0
+                                ? (f.sort[i].desc ? "↓" : "↑") +
+                                  (f.sort.length > 1 ? String(i + 1) : "")
+                                : "↕"}
+                            </button>
+                          </th>
+                        );
+                      })}
                       <th>Получение</th>
                     </tr>
                   </thead>
@@ -440,10 +520,28 @@ function App() {
           ) : id && ctx ? (
             <Card
               key={id}
+              draft={stack.at(-1)!.draft}
+              updateDraft={(data) =>
+                nav((prev) =>
+                  prev.map((entry, i) =>
+                    i === prev.length - 1
+                      ? { ...entry, draft: { ...entry.draft, ...data } }
+                      : entry,
+                  ),
+                )
+              }
               {...ctx}
               id={id}
               stock={f.stock}
-              toggle={() => filter({ stock: !f.stock })}
+              toggle={() => {
+                nav((prev) =>
+                  prev.map((x) => ({
+                    ...x,
+                    draft: { ...x.draft, limits: [] },
+                  })),
+                );
+                filter({ stock: !f.stock });
+              }}
               fee={fee}
             />
           ) : (
@@ -472,19 +570,38 @@ function App() {
               {panel === "Персонаж" && (
                 <>
                   {editor(false)}
-                  {ix > 0 && (
+                  <div className="dangerZone">
                     <button
+                      className="danger"
+                      onClick={() => show("Удаление персонажа")}
+                    >
+                      Удалить персонажа
+                    </button>
+                  </div>
+                </>
+              )}
+              {panel === "Удаление персонажа" && (
+                <>
+                  <h3>
+                    {h.name} · {s}
+                  </h3>
+                  <p>
+                    Склад, пресеты и отметки доступности этого персонажа будут
+                    удалены. Остальные персонажи и общая база сохранятся.
+                  </p>
+                  <div className="line">
+                    <button onClick={() => show("Персонаж")}>Отмена</button>
+                    <button
+                      className="danger"
                       onClick={() => {
-                        profile({
-                          heroes: [h, ...heroes.filter((y) => y !== h)],
-                        });
+                        profile({ heroes: heroes.filter((_, i) => i !== ix) });
                         pick(0);
                         close();
                       }}
                     >
-                      Сделать первым
+                      Удалить навсегда
                     </button>
-                  )}
+                  </div>
                 </>
               )}
               {panel === "Пресеты" && (

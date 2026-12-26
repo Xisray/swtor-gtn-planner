@@ -128,3 +128,65 @@ test("self-referential recipes are not free", () => {
   const r = recipe("a", 1, mat("a", 1));
   assert.ok(solve([r], { a: price(10) }).plan(r, "a", 1, 3).error);
 });
+test("multi-key sorting respects directions and keeps unavailable results last", () => {
+  const c = solve(
+    ["a", "b", "c", "d"].map((k) => recipe(k, 1, mat("x", 1))),
+    {
+      x: price(10),
+      a: price(40),
+      b: price(30),
+      c: { ...price(20), sold7d: 20 },
+      d: { ...price(30), median7d: 0, sold7d: 90 },
+    },
+  );
+  const ids = (desc) =>
+    c
+      .rows({
+        ...defaults,
+        sort: [
+          { field: "sold", desc },
+          { field: "each", desc: !desc },
+        ],
+      })
+      .map((x) => x.a.id);
+  assert.deepEqual(ids(true), ["c", "b", "a", "d"]);
+  assert.deepEqual(ids(false), ["a", "b", "c", "d"]);
+});
+test("manual procurement, stock and full GTN comparison", () => {
+  const a = recipe("a", 2, mat("b", 2), mat("x", 1));
+  const b = recipe("b", 1, mat("y", 1));
+  const c = solve(
+    [a, b],
+    { a: price(100), b: price(30, 3), x: price(5), y: price(1) },
+    { b: 1 },
+  );
+  assert.deepEqual(c.quote(a, 3), { full: 130, partial: 100, missing: 1 });
+  const p = (choices) => c.plan(a, "a", 3, 3, false, [], choices);
+  assert.equal(p({ b: "buy" }).cash, 100);
+  assert.equal(p({ b: "work", x: "buy" }).cash, 13);
+  assert.ok(p({ x: "work" }).error);
+});
+import { blank, checkDB } from "../src/model.ts";
+test("old filter and preset data keep the selected sort field", () => {
+  const db = blank();
+  const legacy = {
+    hour: true,
+    query: "",
+    mode: 2,
+    stock: true,
+    group: "Все",
+    min: "",
+    sold: "",
+  };
+  db.filter = { ...legacy };
+  db.servers[db.server].heroes.push({
+    ...hero,
+    name: "Old",
+    skills: { ...hero.skills, "treasure-hunting": 10 },
+    presets: { old: legacy },
+  });
+  checkDB(db);
+  assert.deepEqual(db.filter.sort, [{ field: "hour", desc: true }]);
+  assert.deepEqual(legacy.sort, db.filter.sort);
+  assert.equal("mode" in legacy, false);
+});
