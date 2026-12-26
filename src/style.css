@@ -960,3 +960,211 @@ dialog form.record {
     width: 70px !important;
   }
 }
+
+.choice {
+  position: relative;
+  display: inline-block;
+  min-width: 155px;
+}
+.choiceButton,
+.choiceList [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  white-space: nowrap;
+}
+.choiceButton span {
+  color: var(--accent);
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.choiceList,
+.gameTip {
+  border: 1px solid #39bde8;
+  box-shadow:
+    0 10px 24px #000b,
+    inset 0 0 14px #1675ae42,
+    0 0 6px #0094db55;
+  background: linear-gradient(#0b3049, #021525);
+  color: var(--text);
+  border-radius: 5px;
+}
+.choiceList {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-height: 32vh;
+  overflow: auto;
+  z-index: 20;
+  padding: 4px;
+}
+.choiceList [role="option"] {
+  cursor: pointer;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  font-size: 14px;
+}
+.choiceList [aria-selected="true"],
+.gameTip strong,
+.possible strong,
+.skillGrid small {
+  color: var(--gold);
+}
+.choiceList .highlight {
+  background: #145073;
+  border-color: #3395b9;
+  border-radius: 3px;
+}
+td .tipContent {
+  display: none;
+}
+.gameTip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 50;
+  padding: 14px 16px;
+  width: min(340px, 94vw);
+  max-height: 65vh;
+  overflow: hidden;
+  font-size: 14px;
+}
+.gameTip strong,
+.gameTip small {
+  display: block;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+.gameTip small {
+  margin-top: 10px;
+  color: var(--accent);
+}
+.tipContent div {
+  display: flex;
+  gap: 15px;
+  justify-content: space-between;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.tipContent b {
+  text-align: right;
+  color: var(--text);
+}
+.skillGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.skillGrid > div,
+.chain {
+  padding: 12px 16px;
+  background: #082740;
+  border: 1px solid #1a5271;
+  border-radius: 4px;
+}
+.skillRow,
+.skillRow label,
+.skillTag,
+.chain,
+.possible {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.skillRow {
+  min-height: 44px;
+  justify-content: space-between;
+}
+.skillRow label {
+  flex-direction: row;
+  cursor: pointer;
+  color: var(--text);
+}
+.skillRow input[type="number"] {
+  width: 72px;
+  height: 34px;
+}
+.skillRow .icon,
+.skillTag .icon {
+  width: 24px;
+  height: 24px;
+}
+.skillTag b,
+.skillRow label:has(:checked) {
+  color: var(--accent);
+}
+.gradeFilters {
+  padding: 0 16px 16px;
+  gap: 6px;
+  color: var(--dim);
+}
+.gradeFilters button {
+  padding: 4px 10px;
+  min-width: 34px;
+  min-height: 32px;
+}
+.gradeFilters [aria-pressed="true"],
+.filterButton[aria-expanded="true"] {
+  border-color: #e4b760;
+  background: linear-gradient(#5f4c27, #261f16);
+  color: #ffe6a4;
+}
+.matName button.expand {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--accent);
+}
+.expand svg {
+  width: 14px;
+  height: 14px;
+}
+.expand[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+  color: var(--gold);
+}
+.matName small {
+  padding-left: 39px;
+  font-size: 12px;
+}
+.matName .origin {
+  color: var(--accent);
+}
+.chain,
+.possible {
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 10px 0;
+  gap: 8px 20px;
+}
+.chain b {
+  color: var(--text);
+}
+.chain small,
+.possible small {
+  display: block;
+  color: var(--dim);
+  font-size: 12px;
+}
+.chain small {
+  width: 100%;
+  color: var(--gold);
+}
+.possible {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.possible > div {
+  flex: 1 1 155px;
+}

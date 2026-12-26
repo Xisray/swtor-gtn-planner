@@ -4,7 +4,8 @@ import {
   expected,
   type Base,
   type Job,
-  type Hero,
+  type Selection,
+  category,
   type Grade,
   type calculator,
 } from "./engine";
@@ -13,14 +14,14 @@ import { Icon } from "./ui";
 
 type Context = {
   d: Base;
-  h: Hero;
+  h: Selection;
   calc: ReturnType<typeof calculator>;
   edit: (k: string) => void;
   open: (id: string) => void;
 };
 export function GradeLabel({ grade }: { grade?: Grade }) {
   return (
-    <span className="grade" title={grade?.source || "Грейд не указан"}>
+    <span className="grade" aria-label={grade?.source || "Грейд не указан"}>
       {grade ? (grade.estimated ? "≈" : "") + grade.value : "—"}
     </span>
   );
@@ -38,13 +39,6 @@ export function ItemLink({
   );
 }
 const money = (n: number) => (Number.isFinite(n) ? fmt(n) + " кр." : "—");
-function sources(c: Context, id: string) {
-  return [...(c.calc.by[id] || [])].sort(
-    (a, b) =>
-      Number(!!available(a, c.h)) - Number(!!available(b, c.h)) ||
-      a.timeMs - b.timeMs,
-  );
-}
 function Ingredient({
   c,
   id,
@@ -59,18 +53,9 @@ function Ingredient({
   const [expanded, set] = useState(false);
   const { d, calc } = c,
     p = d.market[id],
-    list = path.includes(id) ? [] : sources(c, id);
-  const info = list.map((job) => {
-    if (job.itemId) {
-      const quote = calc.quote(job, qty);
-      return { job, runs: Math.ceil(qty / job.quantity), price: quote.full };
-    }
-    const runs = Math.ceil(qty / calc.mission(job, id).yieldN);
-    return { job, runs, price: job.cost * runs };
-  });
-  const first =
-    info.find((x) => !available(x.job, c.h) && Number.isFinite(x.price)) ||
-    info[0];
+    list = path.includes(id) ? [] : calc.routes(id, qty);
+  const first = list[0],
+    job = first?.job;
   const short = (p?.quantity || 0) < qty;
   return (
     <>
@@ -83,12 +68,33 @@ function Ingredient({
               aria-expanded={expanded}
               onClick={() => set(!expanded)}
             >
-              {expanded ? "▾" : "▸"}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M5 2l6 6-6 6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+              </svg>
             </button>
           ) : (
             <span />
           )}
-          <ItemLink {...c} id={id} />
+          <div>
+            <ItemLink {...c} id={id} />
+            <small>
+              {category(d.items[id]) ||
+                (job?.itemId ? "Crafted Component" : "")}
+            </small>
+            {!job && <small>Нет данных о миссиях</small>}
+            {job && !job.itemId && (
+              <small className="origin">
+                {first.estimated ? "Возможно · " : ""}
+                {job.name}
+                {list.length > 1 ? " +" + (list.length - 1) : ""}
+              </small>
+            )}
+          </div>
         </div>
         <span data-label="Грейд">
           <GradeLabel grade={calc.grades[id]} />
@@ -108,10 +114,16 @@ function Ingredient({
         <span data-label="Время">
           {first ? (
             <>
-              {time(first.runs * first.job.timeMs)}
+              {first.partial && job.itemId ? "≈ " : ""}
+              {time(first.ms)}
               <small>
-                {first.job.itemId ? "Крафт" : "Добыча"}
-                {available(first.job, c.h) ? " · недоступно" : ""}
+                {job.itemId
+                  ? first.partial
+                    ? "Оценка"
+                    : "С составом"
+                  : first.estimated
+                    ? "За запуск"
+                    : fmt(first.runs) + " зап."}
               </small>
             </>
           ) : (
@@ -119,13 +131,26 @@ function Ingredient({
           )}
         </span>
         <span data-label="Затраты">
-          {first ? fmt(first.price) : "—"}
-          {first && <small>{first.job.itemId ? "Состав" : "Запуски"}</small>}
+          {first ? (
+            <>
+              {first.partial && job.itemId ? "≈ " : ""}
+              {fmt(first.cost)}
+              <small>
+                {job.itemId
+                  ? "Добыча"
+                  : first.estimated
+                    ? "За запуск"
+                    : "Все запуски"}
+              </small>
+            </>
+          ) : (
+            "—"
+          )}
         </span>
       </div>
       {expanded && (
         <div className="nested">
-          {info.map(({ job }) => (
+          {list.map(({ job }) => (
             <Source key={job.id} {...{ c, id, job, qty, path }} />
           ))}
         </div>
@@ -148,11 +173,37 @@ function Source({
 }) {
   const { calc, h, edit, d } = c;
   const reason = available(j, h);
-  const result = reason || path.length ? undefined : calc.calculate(j, id, qty);
+  const result =
+    reason || path.length || (!j.itemId && !j.normal.some((r) => r.id === id))
+      ? undefined
+      : calc.calculate(j, id, qty);
   const runs = Math.ceil(qty / j.quantity);
   const quote = j.itemId ? calc.quote(j, qty) : null;
   const m = j.itemId ? null : calc.mission(j, id);
-  const launches = m ? Math.ceil(qty / m.yieldN) : 0;
+  const launches = m?.yieldN ? Math.ceil(qty / m.yieldN) : 0;
+  const route = j.itemId
+    ? calc.routes(id, qty).find((r) => r.job.id === j.id)
+    : undefined;
+  if (m && !launches)
+    return (
+      <div className="possible">
+        <div>
+          <strong>{j.name}</strong>
+          <small>
+            {label(j.skill)} · Навык {j.skillLevel} {reason && "· " + reason}
+          </small>
+        </div>
+        <div>
+          {j.rewardText}
+          <small>Возможная награда · выход неизвестен</small>
+        </div>
+        <div>
+          {time(j.timeMs)} · {money(j.cost)}
+          <small>За запуск</small>
+        </div>
+        <button onClick={() => edit("job:" + j.id)}>Награды</button>
+      </div>
+    );
   return (
     <section className="source">
       <div className="line">
@@ -182,6 +233,39 @@ function Source({
               Все ингредиенты на GTN <b>{money(quote.full)}</b>
             </span>
           </div>
+          {route && (
+            <div className="chain">
+              <div>
+                Подготовка материалов{" "}
+                <b>
+                  {time(route.childrenMs)} · {money(route.childrenCost)}
+                </b>
+              </div>
+              <div>
+                Вместе с крафтом{" "}
+                <b>
+                  {time(route.ms)} · {money(route.cost)}
+                </b>
+              </div>
+              {route.restricted && (
+                <small>
+                  Справочно. В сумму входят работы вне выбранных навыков или без
+                  отметки доступности.
+                </small>
+              )}
+              {route.partial && (
+                <small>
+                  Неполная оценка. Для неизвестного выхода взят один запуск на
+                  материал.
+                  {!!route.missing &&
+                    " Пропущено позиций без данных о работе — " +
+                      route.missing +
+                      "."}{" "}
+                  В прибыль эти оценки не входят.
+                </small>
+              )}
+            </div>
+          )}
           {!!quote.missing && (
             <p className="bad">
               Не хватает {fmt(quote.missing)} шт. На GTN доступно на{" "}
@@ -255,11 +339,11 @@ function Source({
         ) : (
           <div className="summaryLine result">
             <span>
-              {j.itemId ? "Мин. затраты" : "Доля затрат"}{" "}
+              {j.itemId ? "Мин. затраты с GTN" : "Доля затрат"}{" "}
               <b>{money(result.cost)}</b>
             </span>
             <span>
-              Время работ <b>{time(result.ms)}</b>
+              Время для прибыли <b>{time(result.ms)}</b>
             </span>
             <span>
               Прибыль партии{" "}
@@ -283,11 +367,12 @@ export function Card(
   const { d, calc, id, qty, setQty, edit } = c,
     item = d.items[id],
     p = d.market[id],
-    list = sources(c, id);
+    list = calc.routes(id, qty).map((x) => x.job);
   return (
     <>
       <div className="line itemTop">
         <Icon item={item} />
+        {category(item) && <strong>{category(item)}</strong>}
         <span>
           Грейд <GradeLabel grade={calc.grades[id]} />
         </span>
@@ -335,9 +420,9 @@ export function Card(
       {!list.length && <p>Нет сведений о крафте или миссиях.</p>}
       {list.some((j) => j.itemId) && (
         <p className="hint">
-          Цены в кредитах. Время и затраты указаны на нужное количество.
-          Раскройте строку для просмотра состава или миссий. Прибыль учитывает
-          самые дешёвые доступные способы получения.
+          Цены в кредитах. Если выход неизвестен, указаны время и цена одного
+          запуска. Раскройте строку для просмотра состава или миссий. Прибыль
+          учитывает самые дешёвые доступные способы получения.
         </p>
       )}
     </>

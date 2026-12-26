@@ -71,6 +71,7 @@ export function normalize(c: any, g: any, files: any[], offline = false): Base {
       name: prev?.name || name || id,
       icon: prev?.icon || c.icons?.[id] || icon,
       grade: c.grades?.[id] ?? prev?.grade,
+      kind: c.types?.[id],
       quality: prev?.quality || quality,
     };
   }
@@ -99,6 +100,7 @@ export function normalize(c: any, g: any, files: any[], offline = false): Base {
         id: j.id,
         name: j.name,
         skill: f.skill,
+        rewardText: j.rewardText,
         skillLevel: j.skillLevel,
         grade: j.grade,
         timeMs: j.timeMs,

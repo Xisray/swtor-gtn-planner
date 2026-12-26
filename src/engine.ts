@@ -17,14 +17,17 @@ export const groups = {
 };
 export const skills = Object.values(groups).flat();
 export type Counts = Record<string, number>;
-export type Hero = {
-  name: string;
-  skills: Counts;
-  known: string[];
-
-  presets: Record<string, Filters>;
-};
+export type Selection = { skills: Counts; known: string[] };
+export const initialSkills = (): Counts => ({
+  artifice: 700,
+  archaeology: 700,
+  "treasure-hunting": 700,
+});
 export const columns = {
+  name: "Предмет",
+  skill: "Профессия",
+  grade: "Грейд",
+  price: "GTN / шт.",
   sold: "Продано / 7 дн.",
   each: "Прибыль / шт.",
   hour: "Прибыль / ч",
@@ -33,7 +36,7 @@ export type SortField = keyof typeof columns;
 export type SortRule = { field: SortField; desc: boolean };
 export const defaults = {
   query: "",
-  group: "Все",
+  grades: [] as number[],
   min: "",
   sold: "",
   sort: { field: "each", desc: true } as SortRule,
@@ -52,12 +55,14 @@ export type Job = {
   materials: { id: string; quantity: number }[];
   normal: Reward[];
   cost: number;
+  rewardText?: string;
   locked: boolean;
 };
 export type Item = {
   id: string;
   name: string;
   icon?: string;
+  kind?: string;
   quality?: number;
   grade?: number;
 };
@@ -89,7 +94,7 @@ export function expected(r: Reward) {
   const p = Number(r.percent.replace("%", "").replace(",", "."));
   return a >= 0 && b >= a && p >= 0 && p <= 100 ? ((a + b) * p) / 200 : NaN;
 }
-export function available(j: Job, h: Hero) {
+export function available(j: Job, h: Selection) {
   if (!Object.hasOwn(h.skills, j.skill)) return "Другая профессия";
   if (h.skills[j.skill] < j.skillLevel) return "Недостаточно навыка";
   if (j.locked && !h.known.includes(j.id)) return "Не изучено";
@@ -103,7 +108,7 @@ export function index(d: Base) {
   }
   return by;
 }
-export function calculator(d: Base, h: Hero, fee: string) {
+export function calculator(d: Base, h: Selection, fee: string) {
   const by = index(d),
     sale = (id: string) => net(d.market[id], fee);
   const unlocked = new Map<string, Job[]>();
@@ -345,6 +350,10 @@ export function calculator(d: Base, h: Hero, fee: string) {
     }
     return { full: j.materials.length ? full : NaN, partial, missing };
   }
+  const grades = resolveGrades(d);
+  const hints = missionHints(d, grades);
+  const routes = acquisition(h, by, hints);
+  const cache = new Map<string, ReturnType<typeof calculate>[]>();
   function rows(f: Filters) {
     const result = [];
     for (const id of Object.keys(by)) {
@@ -357,31 +366,48 @@ export function calculator(d: Base, h: Hero, fee: string) {
           .includes(f.query.toLowerCase())
       )
         continue;
+      if (f.grades.length && !f.grades.includes(grades[id]?.value ?? 0))
+        continue;
       if (+f.sold > (p?.sold7d || 0)) continue;
-      const options = jobs(id)
-        .filter(
-          (j) =>
-            f.group === "Все" ||
-            groups[f.group as keyof typeof groups]?.includes(j.skill),
-        )
-        .map((j) => calculate(j, id, 1, true));
+      if (!cache.has(id))
+        cache.set(
+          id,
+          jobs(id).map((j) => calculate(j, id, 1, true)),
+        );
+      const options = cache.get(id)!.slice();
       const rank = (a: (typeof options)[number]) =>
         a.error ? -Infinity : f.sort.field === "hour" ? a.hour : a.each;
       options.sort((a, b) => rank(b) - rank(a));
       const a = options[0];
       if (!a || (!a.error && f.min !== "" && a.each < +f.min)) continue;
-      result.push({ a, options, sold: p?.sold7d });
+      result.push({
+        a,
+        options,
+        name: item?.name || id,
+        skill: a.j.skill,
+        grade: grades[id]?.value,
+        price: p?.price,
+        sold: p?.sold7d,
+        each: a.each,
+        hour: a.hour,
+      });
     }
     return result.sort((x, y) => {
       const incomplete = Number(!!x.a.error) - Number(!!y.a.error);
       if (incomplete) return incomplete;
-      {
-        const { field, desc } = f.sort;
-        const a = field === "sold" ? x.sold : x.a[field],
-          b = field === "sold" ? y.sold : y.a[field];
+      const { field, desc } = f.sort;
+      const a = x[field],
+        b = y[field];
+      if (typeof a === "string" && typeof b === "string") {
+        const diff = a.localeCompare(b, "en", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        if (diff) return desc ? -diff : diff;
+      } else if (typeof a !== "string" && typeof b !== "string") {
         if (Number.isFinite(a) !== Number.isFinite(b))
           return Number.isFinite(a) ? -1 : 1;
-        if (Number.isFinite(a) && a !== b) return desc ? b - a : a - b;
+        if (Number.isFinite(a) && a !== b) return desc ? b! - a! : a! - b!;
       }
       return x.a.id.localeCompare(y.a.id);
     });
@@ -393,7 +419,9 @@ export function calculator(d: Base, h: Hero, fee: string) {
     mission,
     rows,
     quote,
-    grades: resolveGrades(d),
+    grades,
+    hints,
+    routes,
   };
 }
 
@@ -466,4 +494,175 @@ export function resolveGrades(d: Base) {
     if (set.size === 1 && !observed.has(id))
       put(id, [...set][0], "По рецептам с этим материалом", true);
   return result;
+}
+
+const families: Record<string, string> = {
+  "Power Crystal": "Power Crystals",
+  "Color Crystal": "Color Crystals",
+  "Artifact Fragment": "Artifact Fragments",
+  Gemstone: "Gemstones",
+  "Scavenged Metal": "Scavenged Metals",
+  "Scavenged Compound": "Scavenged Compounds",
+  "Sliced Tech Part": "Sliced Tech Parts",
+  "Luxury Fabric": "Luxury Fabrics",
+  "Underworld Metal": "Underworld Metals",
+  "Researched Compound": "Researched Compounds",
+  "Biochemical Sample": "Biochemical Samples",
+  "Biochemical Compound": "Biochemical Compounds",
+  "Medical Supplies": "Medical Supplies",
+  "Medical Equipment": "Medical Equipment",
+};
+export function category(x?: Item) {
+  return x?.kind ? families[x.kind] || x.kind : "";
+}
+
+// A reward description can suggest a source but cannot establish normal yield.
+export function missionHints(d: Base, grades: Record<string, Grade>) {
+  const candidates: Record<string, Job[]> = {};
+  const indexed: Record<number, Job[]> = {};
+  for (const j of Object.values(d.jobs)) {
+    if (j.itemId || !j.rewardText || !j.grade || j.normal.length) continue;
+    (indexed[j.grade] ??= []).push(j);
+  }
+  for (const item of Object.values(d.items)) {
+    const grade = grades[item.id]?.value;
+    if (!grade || !indexed[grade]) continue;
+    const type = families[item.kind || ""];
+    for (const j of indexed[grade]) {
+      const reward = j
+        .rewardText!.replace(/^.*?Grade\s+\d+(?: and \d+)?[ :]+/i, "")
+        .replace(/\.$/, "")
+        .trim();
+      const direct =
+        reward === item.name ||
+        (item.kind === "Crafting Material" && item.name.endsWith(" " + reward));
+      const family =
+        type &&
+        (reward.includes(type) ||
+          (type === "Power Crystals" &&
+            reward === "Crystals and Artifact Fragments") ||
+          (type === "Luxury Fabrics" &&
+            /Underworld (?:Metals and )?Fabrics/.test(reward)));
+      if (direct || family) (candidates[item.id] ??= []).push(j);
+    }
+  }
+  return candidates;
+}
+export type Route = {
+  job: Job;
+  runs: number;
+  ms: number;
+  cost: number;
+  partial: boolean;
+  estimated: boolean;
+  restricted: boolean;
+  missing: number;
+  childrenMs: number;
+  childrenCost: number;
+};
+function acquisition(
+  h: Selection,
+  by: Record<string, Job[]>,
+  hints: Record<string, Job[]>,
+) {
+  function choices(id: string, n: number): Route[] {
+    const routes = [...(by[id] || []), ...(hints[id] || [])].map((job) => {
+      const amount = job.itemId
+        ? job.quantity
+        : job.normal
+            .filter((x) => x.id === id)
+            .reduce((s, r) => s + expected(r), 0);
+      const estimated = !(amount > 0);
+      const runs = estimated ? 1 : Math.ceil(n / amount);
+      return {
+        job,
+        runs,
+        ms: job.timeMs * runs,
+        cost: job.itemId ? 0 : job.cost * runs,
+        partial: estimated,
+        estimated,
+        restricted: !!available(job, h),
+        missing: 0,
+        childrenMs: 0,
+        childrenCost: 0,
+      };
+    });
+    return routes.sort(
+      (a, b) =>
+        Number(!!available(a.job, h)) - Number(!!available(b.job, h)) ||
+        Number(a.estimated) - Number(b.estimated) ||
+        a.cost - b.cost ||
+        a.ms - b.ms,
+    );
+  }
+  // Pool demand for shared subcomponents before rounding runs. Unknown yields
+  // contribute only one illustrative launch and flag the entire chain.
+  function total(root: Route) {
+    if (!root.job.itemId) return root;
+    const demand: Counts = {},
+      order: string[] = [],
+      seen = new Set<string>(),
+      active = new Set([root.job.itemId]);
+    const chosen = new Map<string, Job>();
+    let missing = 0,
+      partial = false,
+      restricted = root.restricted,
+      childrenMs = 0,
+      childrenCost = 0;
+    function visit(k: string) {
+      if (active.has(k)) {
+        partial = true;
+        missing++;
+        return;
+      }
+      if (seen.has(k)) return;
+      seen.add(k);
+      active.add(k);
+      const j = choices(k, 1)[0]?.job;
+      if (j?.itemId) {
+        chosen.set(k, j);
+        for (const a of j.materials) visit(a.id);
+      }
+      active.delete(k);
+      order.push(k);
+    }
+    for (const a of root.job.materials) {
+      visit(a.id);
+      sum(demand, a.id, a.quantity * root.runs);
+    }
+    if (!root.job.materials.length) {
+      missing++;
+      partial = true;
+    }
+    for (const k of order.reverse()) {
+      const q = demand[k];
+      if (!q) continue;
+      const recipe = chosen.get(k);
+      const options = choices(k, q);
+      const route = recipe ? options.find((r) => r.job === recipe) : options[0];
+      if (!route || (route.job.itemId && !route.job.materials.length)) {
+        partial = true;
+        missing++;
+        continue;
+      }
+      childrenMs += route.ms;
+      childrenCost += route.cost;
+      partial ||= route.partial;
+      restricted ||= route.restricted;
+      if (route.job.itemId)
+        for (const a of route.job.materials)
+          sum(demand, a.id, a.quantity * route.runs);
+    }
+    return {
+      ...root,
+      restricted,
+      childrenMs,
+      childrenCost,
+      partial,
+      missing,
+      ms: root.ms + childrenMs,
+      cost: root.cost + childrenCost,
+    };
+  }
+  return (id: string, n: number) => choices(id, n).map(total);
 }

@@ -1,42 +1,29 @@
 import { useState } from "react";
 import { checkDB, key, type DB } from "./model";
 import { servers } from "./storage";
-import { Select, Editor } from "./ui";
-import type { Base, Hero } from "./engine";
-const kinds = ["Полная копия", "Сервер", "Персонаж", "Пресеты", "Общая база"];
-const actions = ["Оставить", "Заменить", "Создать копию"];
+import { Select } from "./ui";
+import type { Base } from "./engine";
+const kinds = ["Полная копия", "Сервер", "Общая база"];
 export function Transfer({
   db,
-  h,
+
   apply,
   base,
 }: {
   db: DB;
-  h?: Hero;
-  apply: (db: DB, owner?: string) => void;
+
+  apply: (db: DB) => void;
   base?: Base;
 }) {
   const [kind, pick] = useState(kinds[0]),
     [file, read] = useState<any>(),
-    [replace, set] = useState(false),
-    [owner, select] = useState(""),
-    [all, choose] = useState(actions[0]),
-    [decisions, decide] = useState<Record<string, string>>({}),
-    [created, create] = useState<Hero>();
+    [replace, set] = useState(false);
   const s = db.server;
   function download() {
-    const data = [db, db.servers[s], h, h?.presets, db.fixes][
-      kinds.indexOf(kind)
-    ];
+    const data = [db, db.servers[s], db.fixes][kinds.indexOf(kind)];
     const url = URL.createObjectURL(
       new Blob(
-        [
-          JSON.stringify(
-            { version: 1, kind, server: s, owner: h?.name, data },
-            null,
-            2,
-          ),
-        ],
+        [JSON.stringify({ version: 1, kind, server: s, data }, null, 2)],
         { type: "application/json" },
       ),
     );
@@ -49,91 +36,58 @@ export function Transfer({
   function reset() {
     read(undefined);
     set(false);
-    decide({});
-    create(undefined);
-    choose(actions[0]);
   }
   function prepare() {
     if (!file) return null;
-    const { server, data } = file,
-      i = kinds.indexOf(file.kind);
+    const { server, kind } = file,
+      data = structuredClone(file.data);
+    const i = kinds.indexOf(kind);
     if (
       i < 0 ||
       file.version !== 1 ||
-      (file.owner !== undefined && typeof file.owner !== "string") ||
       !servers.includes(server) ||
       !data ||
       typeof data !== "object" ||
       Array.isArray(data)
     )
       throw Error("Неизвестный формат");
-    const next = structuredClone(db),
-      target = next.servers[server],
-      conflicts: string[] = [];
+    const next = structuredClone(db);
     let added = 0,
-      same = 0,
-      needs = false;
-    function count(a: object, b: object) {
-      for (const k of Object.keys(b)) Object.hasOwn(a, k) ? same++ : added++;
+      same = 0;
+    function count(dest: object, incoming: object) {
+      for (const k of Object.keys(incoming))
+        Object.hasOwn(dest, k) ? same++ : added++;
     }
-    function heroes(s: string, list: Hero[]) {
-      const dest = next.servers[s].heroes;
-      for (const x of list) {
-        const n = dest.findIndex((y) => y.name === x.name);
-        if (n < 0) {
-          dest.push(x);
-          added++;
-          continue;
-        }
-        same++;
-        const k = s + " / " + x.name;
-        conflicts.push(k);
-        const action = decisions[k] || all;
-        if (action === actions[1]) dest[n] = x;
-        if (action === actions[2]) {
-          let z = 2;
-          while (dest.some((y) => y.name === x.name + " " + z)) z++;
-          dest.push({ ...x, name: x.name + " " + z });
-        }
-      }
-    }
-    if (i === 0 || i === 4) {
+    if (i !== 1) {
       const fixes = i === 0 ? data.fixes : data;
       if (!base && Object.keys(fixes).length)
-        throw Error("Для проверки поправок дождитесь загрузки каталога");
+        throw Error("Дождитесь загрузки каталога");
       count(db.fixes, fixes);
       next.fixes = replace ? fixes : { ...next.fixes, ...fixes };
     }
-    if (i < 2) {
-      if (i === 0) checkDB(data, base);
+    if (i !== 2) {
+      const imported = i === 0 ? data : structuredClone(db);
+      if (i === 1) imported.servers[server] = data;
+      checkDB(imported, base);
       for (const name of i === 0 ? servers : [server]) {
-        const incoming = i === 0 ? data.servers[name] : data;
-        heroes(name, incoming.heroes);
-        next.servers[name].fee = incoming.fee;
-        if (replace) next.servers[name] = incoming;
+        const incoming = imported.servers[name],
+          current = db.servers[name];
+        count(current.skills, incoming.skills);
+        next.servers[name] = replace
+          ? incoming
+          : {
+              fee: incoming.fee,
+              skills: { ...current.skills, ...incoming.skills },
+              known: [
+                ...new Set<string>([...current.known, ...incoming.known]),
+              ],
+            };
       }
-      if (replace && i === 0) Object.assign(next, data);
+      next.server = i === 0 ? imported.server : server;
+      if (i === 0) next.filter = imported.filter;
     }
-    if (i === 2) {
-      heroes(server, [data]);
-      if (replace && same)
-        next.servers[server].heroes = target.heroes
-          .filter((x) => x.name !== data.name)
-          .concat(data);
-    }
-    if (i === 3) {
-      if (created && owner === created.name)
-        target.heroes.push(structuredClone(created));
-      const dest = target.heroes.find((x) => x.name === owner);
-      if (!dest) needs = true;
-      else {
-        count(dest.presets, data);
-        dest.presets = replace ? data : { ...dest.presets, ...data };
-      }
-    }
-    if (i > 0 && i < 4) next.server = server;
     checkDB(next, base);
-    return { next, added, same, conflicts, needs, i };
+    return { next, added, same, i };
   }
   let p,
     error = "";
@@ -142,19 +96,12 @@ export function Transfer({
   } catch (e) {
     error = String(e);
   }
-  const list = p ? db.servers[file.server].heroes.map((x) => x.name) : [];
-  if (created) list.push(created.name);
   return (
     <>
       <h3>Экспорт JSON</h3>
       <div className="line">
         <Select value={kind} options={kinds} onChange={pick} />
-        <button
-          disabled={!h && [2, 3].includes(kinds.indexOf(kind))}
-          onClick={download}
-        >
-          Скачать
-        </button>
+        <button onClick={download}>Скачать</button>
       </div>
       <h3>Импорт JSON</h3>
       <input
@@ -166,7 +113,7 @@ export function Transfer({
           reset();
           try {
             const x = JSON.parse(await f.text());
-            select(x.owner || "");
+
             read(x);
           } catch {
             alert("Ошибка JSON");
@@ -177,8 +124,8 @@ export function Transfer({
       {p && (
         <>
           <h3>
-            {file.kind} · {p.i === 0 || p.i === 4 ? "Все серверы" : file.server}{" "}
-            {[2, 3].includes(p.i) && file.owner}
+            {file.kind} ·{" "}
+            {p.i === 0 || p.i === 2 ? "Все серверы" : file.server}{" "}
           </h3>
           <p>
             Новых {p.added} · совпадений {p.same}
@@ -188,60 +135,15 @@ export function Transfer({
             value={replace ? "Заменить" : "Объединить"}
             onChange={(x) => {
               set(x === "Заменить");
-              decide({});
-              choose(actions[0]);
             }}
           />
-          {p.i === 3 && (
-            <>
-              <p>Владелец</p>
-              <Select
-                options={["", ...list]}
-                names={["Создать персонажа", ...list]}
-                value={list.includes(owner) ? owner : ""}
-                onChange={select}
-              />
-              {p.needs && (
-                <Editor
-                  save={(x) => {
-                    if (list.includes(x.name)) return alert("Имя занято");
-                    create(x);
-                    select(x.name);
-                  }}
-                />
-              )}
-            </>
-          )}
-          {!replace && !!p.conflicts.length && (
-            <>
-              <p>Для всех совпадений</p>
-              <Select
-                value={all}
-                options={actions}
-                onChange={(x) => {
-                  choose(x);
-                  decide({});
-                }}
-              />
-              {p.conflicts.map((k) => (
-                <p key={k}>
-                  {k}{" "}
-                  <Select
-                    options={actions}
-                    value={decisions[k] || all}
-                    onChange={(x) => decide({ ...decisions, [k]: x })}
-                  />
-                </p>
-              ))}
-            </>
-          )}
           <p>Перед применением сохранится резервная копия.</p>
           <button
             className="primary"
-            disabled={p.needs}
+
             onClick={() => {
               localStorage.setItem(key + "-backup", JSON.stringify(db));
-              apply(p!.next, p!.i === 3 ? owner : undefined);
+              apply(p!.next);
             }}
           >
             Применить импорт

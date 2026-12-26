@@ -149,16 +149,17 @@ test("old filter and preset data keep the selected sort field", () => {
     sold: "",
   };
   db.filter = { ...legacy };
-  db.servers[db.server].heroes.push({
-    ...hero,
-    name: "Old",
-    skills: { ...hero.skills, "treasure-hunting": 10 },
-    presets: { old: legacy },
-  });
+  db.servers[db.server].heroes = [
+    {
+      ...hero,
+      name: "Old",
+      skills: { ...hero.skills, "treasure-hunting": 10 },
+      presets: { old: legacy },
+    },
+  ];
   checkDB(db);
   assert.deepEqual(db.filter.sort, { field: "hour", desc: true });
-  assert.deepEqual(legacy.sort, db.filter.sort);
-  assert.equal("mode" in legacy, false);
+  assert.equal(db.servers[db.server].skills["treasure-hunting"], 10);
 });
 test("grade estimates and item overrides", () => {
   const base = {
@@ -195,14 +196,85 @@ test("old profiles drop retired controls and retain the first sort key", () => {
       { field: "each", desc: true },
     ],
   };
-  db.servers[db.server].heroes.push({
-    ...hero,
-    skills: { ...hero.skills, diplomacy: 1 },
-    name: "A",
-    presets: {},
-    stock: { 1: 9 },
-  });
+  db.servers[db.server].heroes = [
+    {
+      ...hero,
+      skills: { ...hero.skills, diplomacy: 1 },
+      name: "A",
+      presets: {},
+      stock: { 1: 9 },
+    },
+  ];
   checkDB(db);
   assert.deepEqual(db.filter.sort, { field: "sold", desc: false });
-  assert.equal("stock" in db.servers[db.server].heroes[0], false);
+  assert.equal("heroes" in db.servers[db.server], false);
+});
+
+test("aggregate identical leaf materials before rounding mission launches", () => {
+  const jobs = [
+    mission,
+    recipe("a", 1, mat("b", 2), mat("x", 1)),
+    recipe("b", 3, mat("x", 1)),
+  ];
+  const route = solve(jobs, {}).routes("a", 1)[0];
+  assert.equal(route.childrenCost, 120);
+  assert.equal(route.childrenMs, 180000);
+  assert.equal(route.ms, 240000);
+  assert.equal(route.partial, false);
+  const other = calculator(
+    { jobs, market: {}, items: {} },
+    { skills: { artifice: 20 }, known: [] },
+    "",
+  ).routes("a", 1)[0];
+  assert.equal(other.restricted, true);
+  assert.equal(other.childrenCost, 120);
+});
+test("possible missions show a launch, never invent a yield", () => {
+  const jobs = [
+    {
+      ...mission,
+      normal: [],
+      grade: 9,
+      rewardText: "Moderate Yield: Grade 9 Power Crystals",
+    },
+    recipe("a", 1, mat("x", 3)),
+  ];
+  const c = calculator(
+    {
+      jobs,
+      market: {},
+      items: {
+        x: { id: "x", name: "Crystal", kind: "Power Crystal", grade: 9 },
+      },
+    },
+    hero,
+    "",
+  );
+  assert.equal(c.routes("x", 3)[0].estimated, true);
+  assert.equal(c.routes("a", 1)[0].partial, true);
+  assert.equal(c.routes("a", 1)[0].cost, 120);
+  assert.equal(c.by.x, undefined);
+});
+test("multiple grades and numeric and text sorting", () => {
+  const jobs = [recipe("a", 1, mat("x", 1)), recipe("b", 1, mat("x", 1))];
+  const c = calculator(
+    {
+      jobs,
+      market: { a: price(30), b: price(10), x: price(1) },
+      items: {
+        a: { id: "a", name: "Zulu", grade: 9 },
+        b: { id: "b", name: "Alpha", grade: 2 },
+      },
+    },
+    hero,
+    "",
+  );
+  assert.equal(c.rows({ ...defaults, grades: [9] })[0].a.id, "a");
+  for (const field of ["name", "grade", "price", "each", "hour"]) {
+    for (const desc of [true, false]) {
+      const r = c.rows({ ...defaults, grades: [2, 9], sort: { field, desc } });
+      assert.equal(r.length, 2);
+      assert.equal(r[0].a.id, desc ? "a" : "b");
+    }
+  }
 });

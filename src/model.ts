@@ -1,17 +1,17 @@
 import {
   defaults,
   columns,
-  groups,
+  initialSkills,
   skills,
   expected,
-  type Hero,
+  type Selection,
   type Base,
   type Job,
   type Item,
   type Filters,
 } from "./engine.ts";
 import { servers } from "./storage.ts";
-export type Server = { fee: string; heroes: Hero[] };
+export type Server = Selection & { fee: string };
 export type Patch = {
   patch: string;
   old: Record<string, any>;
@@ -26,12 +26,14 @@ export type DB = {
 };
 export const blank = (): DB => ({
   server: servers[0],
-  servers: Object.fromEntries(servers.map((s) => [s, { fee: "", heroes: [] }])),
+  servers: Object.fromEntries(
+    servers.map((s) => [s, { fee: "", skills: initialSkills(), known: [] }]),
+  ),
 
   fixes: {},
   filter: defaults,
 });
-export const key = "swtor-gtn-planner-v1";
+export const key = "swtor-gtn-planner-v2";
 export function mergeData(base: Base, fixes: DB["fixes"]) {
   const d = { ...base, items: { ...base.items }, jobs: { ...base.jobs } };
   for (const [k, p] of Object.entries(fixes)) {
@@ -108,6 +110,8 @@ export function checkDB(db: DB, base?: Base) {
     if (f) {
       delete f.hour;
       delete f.mode;
+      delete (f as any).group;
+      f.grades ??= [];
       delete (f as any).stock;
       if (Array.isArray(f.sort)) f.sort = f.sort[0];
     }
@@ -117,7 +121,8 @@ export function checkDB(db: DB, base?: Base) {
       !f.sort ||
       !Object.hasOwn(columns, f.sort.field) ||
       typeof f.sort.desc !== "boolean" ||
-      typeof f.group !== "string" ||
+      !Array.isArray(f.grades) ||
+      !f.grades.every(num) ||
       typeof f.min !== "string" ||
       typeof f.sold !== "string"
     )
@@ -126,28 +131,26 @@ export function checkDB(db: DB, base?: Base) {
   filters(db.filter);
   if (!servers.includes(db.server)) fail();
   for (const s of servers) {
-    const { fee, heroes } = db.servers[s];
+    const x = db.servers[s] as Server & { heroes?: Selection[] };
+    if (Array.isArray(x.heroes)) {
+      const first = x.heroes[0];
+      x.skills = first?.skills ?? initialSkills();
+      x.known = first?.known ?? [];
+      delete x.heroes;
+    }
     if (
-      typeof fee !== "string" ||
-      !(+fee >= 0 && +fee <= 100) ||
-      !Array.isArray(heroes)
+      typeof x.fee !== "string" ||
+      !(+x.fee >= 0 && +x.fee <= 100) ||
+      !Array.isArray(x.known) ||
+      !x.known.every(idOK) ||
+      !x.skills ||
+      Array.isArray(x.skills) ||
+      typeof x.skills !== "object" ||
+      Object.entries(x.skills).some(
+        ([k, n]) => !skills.includes(k) || !num(n) || n > 700,
+      )
     )
       fail();
-    for (const h of heroes) {
-      if (
-        typeof h.name !== "string" ||
-        !h.name.trim() ||
-        !Array.isArray(h.known) ||
-        !h.known.every(idOK) ||
-        !Object.values(groups).every(
-          (g) => g.filter((k) => num(h.skills[k])).length === 1,
-        ) ||
-        Object.keys(h.skills).length !== 3
-      )
-        fail();
-      delete (h as any).stock;
-      Object.values(h.presets).forEach(filters);
-    }
   }
   for (const [k, p] of Object.entries(db.fixes)) {
     if (
@@ -167,21 +170,11 @@ export function checkDB(db: DB, base?: Base) {
 }
 export function readDB(): DB {
   try {
-    const b = JSON.parse(localStorage.getItem(key) || "null");
-    if (
-      b?.servers &&
-      Object.values(b.servers).some((s: any) =>
-        s.heroes?.some((h: any) => Object.keys(h.stock || {}).length),
-      )
-    ) {
-      try {
-        if (!localStorage.getItem(key + "-before-simplification"))
-          localStorage.setItem(
-            key + "-before-simplification",
-            JSON.stringify(b),
-          );
-      } catch {}
-    }
+    const b = JSON.parse(
+      localStorage.getItem(key) ??
+        localStorage.getItem("swtor-gtn-planner-v1") ??
+        "null",
+    );
     checkDB(b);
     return b;
   } catch {
